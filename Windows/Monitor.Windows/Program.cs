@@ -39,18 +39,33 @@ internal static partial class Program
         };
         using var dashboard = new DashboardForm(() => { }, () => { });
         dashboard.Present(preferences, snapshot, quotas, new Dictionary<Provider, List<QuotaPoint>>(), false, false);
-        dashboard.CreateControl();
-        dashboard.PerformLayout();
+        dashboard.Show();
+        Application.DoEvents();
         using var bitmap = new Bitmap(dashboard.Width, dashboard.Height);
         dashboard.DrawToBitmap(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
+        VerifyDashboardPixels(bitmap);
         dashboard.SwitchTab(true);
         dashboard.ExpandForPreview(Provider.Codex);
-        dashboard.PerformLayout();
+        Application.DoEvents();
         dashboard.DrawToBitmap(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
+        VerifyDashboardPixels(bitmap);
         bitmap.Save(image, System.Drawing.Imaging.ImageFormat.Png);
         using var settings = new SettingsForm(preferences);
         settings.CreateControl();
         if (!settings.Result.Enabled.SetEquals(preferences.Enabled)) throw new InvalidOperationException("Settings did not preserve the selected providers.");
+    }
+
+    private static void VerifyDashboardPixels(Bitmap image)
+    {
+        // The Codex card and chart use mint green. A window containing only the
+        // background and title bar can otherwise produce a valid, blank PNG.
+        for (var y = 32; y < image.Height - 10; y += 2)
+        for (var x = 8; x < image.Width - 8; x += 2)
+        {
+            var color = image.GetPixel(x, y);
+            if (color is { G: >= 212, R: < 135, B: > 145 and < 216 }) return;
+        }
+        throw new InvalidOperationException("The dashboard did not render the Codex card.");
     }
 
     internal static Icon TrayIcon()
