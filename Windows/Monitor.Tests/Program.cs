@@ -32,9 +32,12 @@ try
         "{incomplete");
     var archived = Path.Combine(paths.Codex, "archived_sessions");
     Directory.CreateDirectory(archived);
-    using (var stream = new CompressionStream(File.Create(Path.Combine(archived, "rollout-copy.jsonl.zst"))))
+    using (var archivedFile = File.Create(Path.Combine(archived, "rollout-copy.jsonl.zst")))
+    using (var stream = new CompressionStream(archivedFile))
     using (var writer = new StreamWriter(stream))
+    {
         writer.WriteLine(response);
+    }
     Write("codex/sessions/rollout-third-party.jsonl",
         $$$$$"""{"type":"session_meta","timestamp":"{{{{{time}}}}}","payload":{"model_provider":"custom"}}""",
         response.Replace("answer", "third-party"));
