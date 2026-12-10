@@ -1,35 +1,42 @@
+using System.Drawing.Drawing2D;
 using TokenMonitor.Core;
+using static TokenMonitor.Windows.DashboardChrome;
 using static TokenMonitor.Windows.UiText;
 
 namespace TokenMonitor.Windows;
 
 internal sealed class DashboardForm : Form
 {
-    private static readonly Color Ink = Color.FromArgb(233, 240, 248);
-    private static readonly Color Muted = Color.FromArgb(168, 185, 204);
-    private static readonly Color Background = Color.FromArgb(15, 26, 43);
-    private static readonly Color Surface = Color.FromArgb(25, 42, 62);
-    private static readonly Color Selected = Color.FromArgb(49, 79, 106);
-    private static readonly Color Accent = Color.FromArgb(108, 233, 191);
-    private static readonly Color Violet = Color.FromArgb(174, 186, 255);
+    private static readonly Color CardBase = Color.FromArgb(34, 72, 100);
+    private static readonly Color ChartFill = Color.FromArgb(33, 66, 92);
     private static readonly Dictionary<(float, bool), Font> Fonts = [];
 
     private readonly FlowLayoutPanel cards = new()
     {
-        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true
+        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        AutoScroll = true, BackColor = Color.Transparent, Margin = Padding.Empty
     };
-    private readonly Label status = Label("", 8, bold: false, Muted);
-    private readonly CheckBox period = new() { Text = Tr("Last 7 days"), AutoSize = true, ForeColor = Ink };
-    private readonly Button limits = Button("Limits");
-    private readonly Button local = Button("Local tokens");
+    private readonly Label status = Label("", 7.5f, false, Muted);
+    private readonly Label subtitle = Label("", 8.5f, false, Muted);
+    private readonly DashboardButton limits = Button(Tr("Limits"));
+    private readonly DashboardButton local = Button(Tr("Local tokens"));
+    private readonly DashboardButton today = Button(Tr("Today"));
+    private readonly DashboardButton week = Button(Tr("Last 7 days"));
+    private readonly TableLayoutPanel period;
+    private readonly TableLayoutPanel layout;
+    private readonly DashboardButton refreshButton;
+    private readonly ToolTip hints = new();
     private Preferences preferences = Preferences.Default();
     private Snapshot? snapshot;
     private IReadOnlyDictionary<Provider, QuotaReport> quotas = new Dictionary<Provider, QuotaReport>();
     private IReadOnlyDictionary<Provider, List<QuotaPoint>> history = new Dictionary<Provider, List<QuotaPoint>>();
     private string? expanded;
     private bool showingLocal;
+    private bool showingWeek;
     private bool busy;
     private bool failed;
+    private bool openByTray;
+    private bool sizing;
 
     public DashboardForm(Action refresh, Action openSettings)
     {
@@ -37,55 +44,100 @@ internal sealed class DashboardForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         AutoScaleMode = AutoScaleMode.Dpi;
-        FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(436, 558);
+        ClientSize = new Size(347, 405);
         BackColor = Background;
         ForeColor = Ink;
-        Font = new Font("Segoe UI", 9);
+        Font = Typography(9, false);
+        DoubleBuffered = true;
+        ResizeRedraw = true;
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Hide(); };
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(13), ColumnCount = 1, RowCount = 3 };
-        layout.ColumnStyles.Add(new(SizeType.Percent, 100));
+        layout = Stack(padding: new Padding(13, 11, 13, 10));
+        layout.AutoSize = false;
+        layout.Dock = DockStyle.Fill;
+        layout.RowCount = 3;
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
         layout.RowStyles.Add(new(SizeType.AutoSize));
-        var heading = Stack(Background);
-        var titleRow = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2, Margin = Padding.Empty };
-        titleRow.ColumnStyles.Add(new(SizeType.Percent, 100));
-        titleRow.ColumnStyles.Add(new(SizeType.AutoSize));
-        var title = Stack(Background);
-        Row(title, Label(Tr("Token Monitor"), 17, true, Ink));
-        Row(title, Label(Tr("AI usage and limits"), 9, false, Muted));
+        var heading = Stack();
+        var titleRow = Columns(SizeType.Percent, 100, SizeType.AutoSize, 0);
+        var title = Stack();
+        Row(title, Label(Tr("Token Monitor"), 13, true, Ink));
+        Row(title, subtitle);
         titleRow.Controls.Add(title, 0, 0);
-        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Dock = DockStyle.Right };
-        var refreshButton = Button("Refresh");
-        var settingsButton = Button("Settings");
+        var actions = new FlowLayoutPanel
+        {
+            AutoSize = true, WrapContents = false, Margin = new Padding(0, 1, 0, 0),
+            Dock = DockStyle.Right, BackColor = Color.Transparent
+        };
+        refreshButton = IconButton("\uE72C", Tr("Refresh"));
+        var settings = IconButton("\uE713", Tr("Settings"));
         refreshButton.Click += (_, _) => refresh();
-        settingsButton.Click += (_, _) => openSettings();
-        actions.Controls.Add(refreshButton);
-        actions.Controls.Add(settingsButton);
+        settings.Click += (_, _) => openSettings();
+        hints.SetToolTip(refreshButton, Tr("Refresh"));
+        hints.SetToolTip(settings, Tr("Settings"));
+        actions.Controls.AddRange([refreshButton, settings]);
         titleRow.Controls.Add(actions, 1, 0);
         Row(heading, titleRow);
 
-        var tabs = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Height = 35, Dock = DockStyle.Top, Margin = new(0, 9, 0, 3) };
-        tabs.ColumnStyles.Add(new(SizeType.Percent, 50));
-        tabs.ColumnStyles.Add(new(SizeType.Percent, 50));
-        limits.Dock = local.Dock = DockStyle.Fill;
-        tabs.Controls.Add(limits, 0, 0);
-        tabs.Controls.Add(local, 1, 0);
+        var tabs = Segments(limits, local);
+        tabs.Margin = new Padding(0, 9, 0, 8);
         limits.Click += (_, _) => SwitchTab(false);
         local.Click += (_, _) => SwitchTab(true);
         Row(heading, tabs);
-        period.CheckedChanged += (_, _) => Render();
+        period = Columns(SizeType.Percent, 100, SizeType.Absolute, 179);
+        period.Margin = new Padding(0, 0, 0, 6);
+        var periodLabel = Label(Tr("Period"), 8, false, Muted);
+        periodLabel.Anchor = AnchorStyles.Left;
+        period.Controls.Add(periodLabel, 0, 0);
+        var periods = Segments(today, week);
+        periods.Margin = Padding.Empty;
+        today.Selected = true;
+        today.Click += (_, _) => SwitchPeriod(false);
+        week.Click += (_, _) => SwitchPeriod(true);
+        period.Controls.Add(periods, 1, 0);
         Row(heading, period);
+
+        var footer = Columns(SizeType.Percent, 54, SizeType.Percent, 46);
+        footer.Margin = new Padding(0, 6, 0, 0);
+        var hideHint = Label(Tr("Click tray icon to close"), 7.5f, false, Muted);
+        status.Anchor = AnchorStyles.Left;
+        hideHint.Anchor = AnchorStyles.Right;
+        footer.Controls.Add(status, 0, 0);
+        footer.Controls.Add(hideHint, 1, 0);
         layout.Controls.Add(heading, 0, 0);
         layout.Controls.Add(cards, 0, 1);
-        layout.Controls.Add(status, 0, 2);
+        layout.Controls.Add(footer, 0, 2);
         Controls.Add(layout);
+        SizeChanged += (_, _) => ApplyCorners();
         cards.SizeChanged += (_, _) => ResizeCards();
+        ApplyCorners();
         SwitchTab(false);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (ClientSize.Width == 0 || ClientSize.Height == 0) return;
+        using var gradient = new LinearGradientBrush(ClientRectangle, LightBackground, Background, 112f);
+        e.Graphics.FillRectangle(gradient, ClientRectangle);
+        using var border = new Pen(Color.FromArgb(142, 137, 180, 206));
+        using var outline = Rounded(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Radius);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        e.Graphics.DrawPath(border, outline);
+    }
+
+    private float Radius => 15f * DeviceDpi / 96f;
+
+    private void ApplyCorners()
+    {
+        if (Width <= 0 || Height <= 0) return;
+        using var outline = Rounded(ClientRectangle, Radius);
+        var old = Region;
+        Region = new Region(outline);
+        old?.Dispose();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -98,9 +150,17 @@ internal sealed class DashboardForm : Form
         base.OnFormClosing(e);
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) hints.Dispose();
+        base.Dispose(disposing);
+    }
+
     public void OpenNearTray()
     {
+        openByTray = true;
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        FitHeight(area.Height);
         Location = new Point(Math.Max(area.Left, area.Right - Width - 10), Math.Max(area.Top, area.Bottom - Height - 10));
         Show();
         Activate();
@@ -121,9 +181,22 @@ internal sealed class DashboardForm : Form
     internal void SwitchTab(bool localTokens)
     {
         showingLocal = localTokens;
-        local.BackColor = localTokens ? Selected : Surface;
-        limits.BackColor = localTokens ? Surface : Selected;
+        local.Selected = localTokens;
+        limits.Selected = !localTokens;
+        local.Invalidate();
+        limits.Invalidate();
         period.Visible = localTokens;
+        subtitle.Text = Tr(localTokens ? "Local sessions on this PC" : "Remaining quota and next reset");
+        Render();
+    }
+
+    private void SwitchPeriod(bool lastWeek)
+    {
+        showingWeek = lastWeek;
+        today.Selected = !lastWeek;
+        week.Selected = lastWeek;
+        today.Invalidate();
+        week.Invalidate();
         Render();
     }
 
@@ -143,18 +216,40 @@ internal sealed class DashboardForm : Form
             if (showingLocal) RenderLocal();
             else RenderLimits();
             ResizeCards();
-            cards.AutoScrollPosition = new Point(0, scroll);
         }
         finally { cards.ResumeLayout(); }
 
+        refreshButton.Enabled = !busy;
         status.Text = failed ? Tr("Refresh failed. Try again.")
-            : busy ? Tr(showingLocal ? "Reading session history…" : "Checking…")
+            : !showingLocal ? "" : busy ? Tr("Reading session history…")
             : snapshot is { } fresh ? F("Updated {0}", fresh.Updated.ToLocalTime().ToString("t")) : "";
+        FitHeight(Screen.FromControl(this).WorkingArea.Height);
+        cards.AutoScrollPosition = new Point(0, scroll);
+    }
+
+    private void FitHeight(int available)
+    {
+        if (sizing) return;
+        sizing = true;
+        try
+        {
+            var scale = DeviceDpi / 96f;
+            var width = Math.Max(235, cards.ClientSize.Width);
+            var content = cards.Controls.Cast<Control>().Sum(item => item.GetPreferredSize(new Size(width, 0)).Height + item.Margin.Vertical);
+            var outer = layout.Padding.Vertical + layout.Controls[0].GetPreferredSize(new Size(width, 0)).Height + (int)(27 * scale);
+            var maximum = Math.Max((int)(166 * scale), Math.Min((int)(586 * scale), available - (int)(28 * scale)));
+            var next = Math.Clamp(content + outer, (int)(166 * scale), maximum);
+            if (Height == next) return;
+            var bottom = Bottom;
+            ClientSize = new Size(ClientSize.Width, next);
+            if (Visible && openByTray) Top = Math.Max(Screen.FromControl(this).WorkingArea.Top, bottom - Height);
+        }
+        finally { sizing = false; }
     }
 
     private void ResizeCards()
     {
-        var width = Math.Max(250, cards.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 6);
+        var width = Math.Max(235, cards.ClientSize.Width - 1);
         foreach (Control item in cards.Controls)
             if (item.Width != width) item.Width = width;
     }
@@ -164,41 +259,41 @@ internal sealed class DashboardForm : Form
         var shown = preferences.Enabled.Where(provider => provider.HasQuota()).Order().ToArray();
         if (shown.Length == 0)
         {
-            cards.Controls.Add(Label(Tr("Enable Codex or Antigravity in Settings to view account quotas."), 9, false, Muted));
+            cards.Controls.Add(Label(Tr("Enable Codex or Antigravity in Settings to view account quotas."), 8, false, Muted));
             return;
         }
 
         foreach (var provider in shown)
         {
             var tint = Tint(provider);
-            var card = Stack(Surface, new Padding(11));
-            Row(card, Label(provider.Name(), 11, true, tint));
-            if (quotas.TryGetValue(provider, out var report) && report.State == QuotaState.Available)
-            {
-                var columns = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2, Margin = Padding.Empty };
-                columns.ColumnStyles.Add(new(SizeType.Percent, 50));
-                columns.ColumnStyles.Add(new(SizeType.Percent, 50));
-                columns.Controls.Add(QuotaColumn("5 hours", report.FiveHours, tint), 0, 0);
-                columns.Controls.Add(QuotaColumn("Week", report.Week, tint), 1, 0);
-                Row(card, columns);
-                Row(card, Label(F("Checked {0}", report.CheckedAt.ToLocalTime().ToString("t")), 8, false, Muted));
-            }
-            else
-            {
-                Row(card, Label(report is null && busy ? Tr("Checking…")
-                    : QuotaStatus(report?.State ?? QuotaState.Unavailable), 9, false, Muted));
-            }
+            var card = Card(tint);
+            Row(card, ProviderTitle(provider.Name(), Symbol(provider), tint));
+            quotas.TryGetValue(provider, out var report);
+            var columns = Columns(SizeType.Percent, 50, SizeType.Percent, 50);
+            columns.Margin = new Padding(0, 4, 0, 2);
+            columns.Controls.Add(QuotaColumn("5 hours", report?.FiveHours, tint), 0, 0);
+            columns.Controls.Add(QuotaColumn("Week", report?.Week, tint), 1, 0);
+            Row(card, columns);
+            if (report?.State == QuotaState.Available)
+                Row(card, Label(F("Checked {0}", report.CheckedAt.ToLocalTime().ToString("t")), 7.8f, false, Muted));
+            else Row(card, Label(report is null && busy ? Tr("Checking…")
+                : QuotaStatus(report?.State ?? QuotaState.Unavailable), 8, false, Muted));
             cards.Controls.Add(card);
         }
     }
 
     private static Control QuotaColumn(string title, QuotaWindow? window, Color tint)
     {
-        var column = Stack(Surface, new Padding(0, 5, 8, 5));
-        Row(column, Label(Tr(title), 9, false, Muted));
-        Row(column, Label(window is null ? "—" : window.Remaining.ToString("P0"), 18, true, tint));
-        Row(column, new QuotaMeter(window?.Remaining ?? 0, tint) { Height = 5, Margin = new Padding(3, 1, 3, 4) });
-        Row(column, Label(window?.ResetsAt is { } reset ? F("Resets {0}", reset.ToLocalTime().ToString("g")) : "—", 8, false, Muted));
+        var column = Stack(padding: new Padding(0, 2, 11, 3));
+        Row(column, Label(Tr(title), 8, true, Muted));
+        var amount = window is null ? "—" : (window.Remaining * 100).ToString("0.#") + "%";
+        Row(column, Label(amount, 17, true, window is null ? Muted : tint));
+        Row(column, new QuotaMeter(window?.Remaining ?? 0, tint) { Height = 4, Margin = new Padding(0, 2, 0, 4) });
+        var reset = window?.ResetsAt?.ToLocalTime();
+        var resetText = reset is null ? "—" : reset.Value.Date == DateTime.Now.Date
+            ? F("Resets today at {0}", reset.Value.ToString("t"))
+            : F("Resets {0}", reset.Value.ToString("g"));
+        Row(column, Label(resetText, 7.4f, false, Muted));
         return column;
     }
 
@@ -219,60 +314,121 @@ internal sealed class DashboardForm : Form
         }
 
         if (preferences.Enabled.Count == 0 && preferences.Manual.Count == 0)
-            cards.Controls.Add(Label(Tr("Enable providers in Settings to view local usage."), 9, false, Muted));
+            cards.Controls.Add(Label(Tr("Enable providers in Settings to view local usage."), 8, false, Muted));
     }
 
     private void AddUsageCard(string id, string name, Usage? usage, Color tint, Provider? provider)
     {
-        var card = Stack(Surface, new Padding(10));
+        var group = Stack();
+        group.Tag = id;
+        group.Margin = new Padding(0, 0, 0, 7);
+        var summary = Card(tint);
+        summary.Margin = Padding.Empty;
         var isExpanded = expanded == id;
-        var heading = Button(name + (isExpanded ? "  ▾" : "  ›"), translate: false);
-        heading.ForeColor = tint;
-        heading.TextAlign = ContentAlignment.MiddleLeft;
-        heading.Margin = Padding.Empty;
-        heading.AccessibleName = name + " · " + Tr("Last 12 hours");
-        heading.Click += (_, _) =>
+        void Toggle()
         {
             expanded = isExpanded ? null : id;
             Render();
             if (expanded == id)
             {
-                // Locate the newly created card after rebuilding the list.
                 var item = cards.Controls.Cast<Control>().FirstOrDefault(control => Equals(control.Tag, id));
                 if (item is not null) cards.ScrollControlIntoView(item);
             }
-        };
-        card.Tag = id;
-        Row(card, heading);
-        if (usage is not null)
-        {
-            var count = period.Checked ? usage.Week : usage.Today;
-            Row(card, Label(count.Total.ToString("N0") + " " + Tr("Tokens").ToLowerInvariant(), 16, true, Ink));
-            if (count.Total == 0) Row(card, Label(Tr("No usage recorded in this period."), 8, false, Muted));
-            else if (provider.HasValue) Row(card, Label(SplitCounts(count), 8, false, Muted));
-            if (usage.Unreadable > 0) Row(card, Label(Tr("Some session files could not be read."), 8, false, Muted));
-            if (isExpanded && snapshot is { } data)
-            {
-                Row(card, Label(Tr("Last 12 hours"), 10, true, Ink));
-                if (usage.RecentHours.Any(hour => hour.Total > 0))
-                    Row(card, new UsageChart(usage.RecentHours, data.Updated, tint, provider.HasValue, Ink, Muted, Surface));
-                else Row(card, Label(Tr("No usage recorded in the last 12 hours."), 8, false, Muted));
-                if (provider is { } source && source.HasQuota())
-                {
-                    Row(card, Label(Tr("Quota used"), 9, true, Ink));
-                    var live = history.TryGetValue(source, out var readings) ? readings : [];
-                    var points = usage.QuotaHistory.Concat(live).Distinct().OrderBy(point => point.ObservedAt).ToArray();
-                    if (points.Length == 0) Row(card, Label(Tr("No quota history yet."), 8, false, Muted));
-                    else Row(card, new QuotaChart(points, data.Updated, tint, Violet, Ink, Muted, Surface));
-                }
-            }
         }
-        else Row(card, Label(Tr("Reading session history…"), 8, false, Muted));
-        cards.Controls.Add(card);
+
+        var title = new DashboardButton
+        {
+            Text = $"{Symbol(provider)}   {name}", Height = 22, AccessibleName = name + " · " + Tr("Last 12 hours"),
+            TextAlign = ContentAlignment.MiddleLeft, Font = Typography(9, true), Trailing = isExpanded ? "⌄" : "›",
+            Margin = new Padding(-4, -1, -4, 0)
+        };
+        title.Click += (_, _) => Toggle();
+        Row(summary, title);
+        if (usage is { } data)
+        {
+            var count = showingWeek ? data.Week : data.Today;
+            var numbers = Columns(SizeType.Percent, 100, SizeType.AutoSize, 0);
+            var total = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, BackColor = Color.Transparent };
+            var value = Label(count.Total.ToString("N0"), 16.5f, true, Ink);
+            total.Controls.Add(value);
+            total.Controls.Add(Label(Tr("Tokens").ToLowerInvariant(), 7.5f, false, Muted, new Padding(4, 9, 0, 0)));
+            numbers.Controls.Add(total, 0, 0);
+            if (data.Week.Total > 0)
+                numbers.Controls.Add(new WeekBars(data.Days, tint, showingWeek) { Width = 50, Height = 21, Margin = new(2, 2, 0, 0) }, 1, 0);
+            Row(summary, numbers);
+            if (count.Total == 0) Row(summary, Label(Tr("No usage recorded in this period."), 7.5f, false, Muted));
+            else if (provider.HasValue) Row(summary, Breakdown(count));
+            if (data.Unreadable > 0) Row(summary, Label(Tr("Some session files could not be read."), 7.5f, false, Muted));
+        }
+        else Row(summary, Label(Tr("Reading session history…"), 7.5f, false, Muted));
+        MakeClickable(summary, title, Toggle);
+        Row(group, summary);
+
+        if (isExpanded && usage is not null && snapshot is { } captured)
+        {
+            var detail = Surface(ChartFill, Color.FromArgb(51, 113, 150, 172), new Padding(9));
+            detail.Margin = new Padding(0, 4, 0, 0);
+            Row(detail, Label(Tr("Last 12 hours"), 8.5f, true, Ink));
+            if (usage.RecentHours.Any(hour => hour.Total > 0))
+                Row(detail, new UsageChart(usage.RecentHours, captured.Updated, tint, provider.HasValue, Ink, Muted, ChartFill));
+            else Row(detail, Label(Tr("No usage recorded in the last 12 hours."), 7.5f, false, Muted));
+            if (provider is { } source && source.HasQuota())
+            {
+                var live = history.TryGetValue(source, out var readings) ? readings : [];
+                var points = usage.QuotaHistory.Concat(live).Distinct().OrderBy(point => point.ObservedAt).ToArray();
+                var quotaHeading = Columns(SizeType.Percent, 100, SizeType.AutoSize, 0);
+                quotaHeading.Margin = new Padding(0, 4, 0, 0);
+                quotaHeading.Controls.Add(Label(Tr("Quota used"), 8.5f, true, Ink), 0, 0);
+                if (points.Length > 0) quotaHeading.Controls.Add(Label(Tr("100% limit"), 7.2f, false, Muted), 1, 0);
+                Row(detail, quotaHeading);
+                if (points.Length == 0) Row(detail, Label(Tr("No quota history yet."), 7.5f, false, Muted));
+                else Row(detail, new QuotaChart(points, captured.Updated, tint, Violet, Ink, Muted, ChartFill));
+            }
+            Row(group, detail);
+        }
+        cards.Controls.Add(group);
+    }
+
+    private static void MakeClickable(Control control, Control button, Action click)
+    {
+        if (control == button) return;
+        control.Cursor = Cursors.Hand;
+        control.Click += (_, _) => click();
+        foreach (Control child in control.Controls) MakeClickable(child, button, click);
+    }
+
+    private static Control Breakdown(Tokens counts)
+    {
+        var panel = Stack();
+        panel.ColumnCount = 3;
+        for (var i = 0; i < 3; i++) panel.ColumnStyles.Add(new(SizeType.Percent, 100f / 3));
+        var fields = new[] { ("Input", counts.Input), ("Cache", counts.Cached), ("Output", counts.Output) };
+        for (var i = 0; i < fields.Length; i++)
+        {
+            var line = Stack();
+            Row(line, Label(Tr(fields[i].Item1), 7.3f, false, Muted));
+            Row(line, Label(fields[i].Item2.ToString("N0"), 8, true, Ink));
+            panel.Controls.Add(line, i, 0);
+        }
+        return panel;
     }
 
     internal static string SplitCounts(Tokens counts) =>
         $"{Tr("Input")} {counts.Input:N0}   ·   {Tr("Cache")} {counts.Cached:N0}   ·   {Tr("Output")} {counts.Output:N0}";
+
+    private static Control ProviderTitle(string name, string symbol, Color tint)
+    {
+        var panel = Columns(SizeType.Absolute, 22, SizeType.Percent, 100);
+        panel.Controls.Add(Label(symbol, 10, true, tint), 0, 0);
+        panel.Controls.Add(Label(name, 9.2f, true, Ink), 1, 0);
+        return panel;
+    }
+
+    private static string Symbol(Provider? id) => id switch
+    {
+        Provider.Codex => "</>", Provider.Antigravity => "✦", Provider.Claude => "✳",
+        Provider.Kimi => "☾", Provider.Grok => "ϟ", Provider.OpenCode => "›_", Provider.Qwen => "⬡", _ => "✎"
+    };
 
     private static Color Tint(Provider provider) => provider switch
     {
@@ -285,27 +441,69 @@ internal sealed class DashboardForm : Form
         _ => Color.FromArgb(195, 174, 250)
     };
 
-    internal static Button Button(string title, bool translate = true) => new()
+    private static DashboardButton Button(string text) => new()
     {
-        Text = translate ? Tr(title) : title,
-        AutoSize = true,
-        FlatStyle = FlatStyle.Flat, BackColor = Surface, ForeColor = Ink,
-        Margin = new Padding(2)
+        Text = text, Height = 22, Margin = Padding.Empty, Dock = DockStyle.Fill,
+        Font = Typography(9, true)
     };
 
-    private static Label Label(string text, float size, bool bold, Color color)
+    private static DashboardButton IconButton(string glyph, string text) => new()
+    {
+        Width = 34, Height = 26, Margin = new Padding(5, 0, 0, 0), Text = text, AccessibleName = text,
+        Glyph = glyph, Fill = Color.FromArgb(111, 156, 186), Border = Color.FromArgb(128, 172, 199)
+    };
+
+    private static TableLayoutPanel Segments(DashboardButton first, DashboardButton second)
+    {
+        var separator = Surface(Segment, Color.FromArgb(103, 145, 171), new Padding(1));
+        separator.ColumnCount = 2;
+        separator.RowCount = 1;
+        separator.RowStyles.Add(new(SizeType.Percent, 100));
+        separator.ColumnStyles.Add(new(SizeType.Percent, 50));
+        separator.ColumnStyles.Add(new(SizeType.Percent, 50));
+        separator.AutoSize = false;
+        separator.Height = 24;
+        separator.Controls.Add(first, 0, 0);
+        separator.Controls.Add(second, 1, 0);
+        return separator;
+    }
+
+    private static Font Typography(float size, bool bold)
     {
         if (!Fonts.TryGetValue((size, bold), out var font))
             Fonts[(size, bold)] = font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular);
-        return new Label { Text = text, AutoSize = true, ForeColor = color, Font = font };
+        return font;
     }
 
-    private static TableLayoutPanel Stack(Color color, Padding padding = default) => new()
+    private static Label Label(string text, float size, bool bold, Color color, Padding padding = default) => new()
+    {
+        Text = text, AutoSize = true, ForeColor = color, BackColor = Color.Transparent,
+        Font = Typography(size, bold), Margin = padding, UseMnemonic = false
+    };
+
+    private static TableLayoutPanel Stack(Padding padding = default) => new()
     {
         ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        BackColor = color, Padding = padding, Margin = new Padding(0, 3, 0, 6),
-        Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top
+        BackColor = Color.Transparent, Padding = padding, Margin = Padding.Empty, Dock = DockStyle.Top
     };
+
+    private static TableLayoutPanel Columns(SizeType first, float widthFirst, SizeType second, float widthSecond)
+    {
+        var panel = Stack();
+        panel.ColumnCount = 2;
+        panel.ColumnStyles.Add(new(first, widthFirst));
+        panel.ColumnStyles.Add(new(second, widthSecond));
+        return panel;
+    }
+
+    private static TableLayoutPanel Surface(Color color, Color outline, Padding padding) => new DashboardSurface(color, outline, 9)
+    {
+        ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        BackColor = Color.Transparent, Padding = padding, Margin = new Padding(0, 0, 0, 8), Dock = DockStyle.Top
+    };
+
+    private static TableLayoutPanel Card(Color tint) =>
+        Surface(Mix(CardBase, tint, 0.11), Mix(CardBase, tint, 0.36), new Padding(10, 8, 10, 8));
 
     private static void Row(TableLayoutPanel panel, Control control)
     {
@@ -315,14 +513,36 @@ internal sealed class DashboardForm : Form
         panel.Controls.Add(control, 0, index);
     }
 
-    private sealed class QuotaMeter(double quota, Color color) : Control
+    private abstract class TransparentMeter : Control
+    {
+        protected TransparentMeter()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+        }
+    }
+
+    private sealed class QuotaMeter(double quota, Color tint) : TransparentMeter
     {
         protected override void OnPaint(PaintEventArgs e)
         {
-            using var track = new SolidBrush(Selected);
-            using var fill = new SolidBrush(color);
-            e.Graphics.FillRectangle(track, ClientRectangle);
-            e.Graphics.FillRectangle(fill, 0, 0, (float)(Width * quota), Height);
+            PaintRound(e.Graphics, ClientRectangle, 3, Color.FromArgb(44, tint), Color.Transparent);
+            PaintRound(e.Graphics, new RectangleF(0, 0, (float)(Width * quota), Height), 3, tint, Color.Transparent);
+        }
+    }
+
+    private sealed class WeekBars(Tokens[] days, Color tint, bool all) : TransparentMeter
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var peak = Math.Max(1, days.Max(day => day.Total));
+            var slot = ClientSize.Width / (float)days.Length;
+            for (var i = 0; i < days.Length; i++)
+            {
+                var bar = Math.Max(2f, (float)(ClientSize.Height * (double)days[i].Total / peak));
+                PaintRound(e.Graphics, new RectangleF(i * slot + 1, Height - bar, Math.Max(2, slot - 3), bar), 2,
+                           (all || i == days.Length - 1) ? tint : Color.FromArgb(105, tint), Color.Transparent);
+            }
         }
     }
 }

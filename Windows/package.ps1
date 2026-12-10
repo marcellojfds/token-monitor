@@ -36,11 +36,14 @@ try {
                 $process.Kill()
                 throw 'Windows smoke test timed out'
             }
-            if ($process.ExitCode -ne 0 -or -not (Test-Path $image)) { throw 'Windows smoke test failed' }
+            if ($process.ExitCode -ne 0 -or -not (Test-Path $image) -or -not (Test-Path (Join-Path $stage 'smoke.limits.png'))) {
+                throw 'Windows smoke test failed'
+            }
         } finally {
             $process.Dispose()
         }
         Copy-Item $image (Join-Path $output "smoke-$architecture.png") -Force
+        Copy-Item (Join-Path $stage 'smoke.limits.png') (Join-Path $output "smoke-$architecture-limits.png") -Force
 
         # Start the production tray entry point with the packaged runtime.
         $tray = Start-Process -FilePath $app -PassThru

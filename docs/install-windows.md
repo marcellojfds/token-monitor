@@ -5,9 +5,9 @@ Requires Windows 11 on x64 or ARM64. The app appears near the clock in the taskb
 ## Install a release package
 
 1. Open [Releases](https://github.com/marcellojfds/token-monitor/releases) and download the Windows ZIP for your architecture when one is available. Check **Settings → System → About → System type** to identify your architecture.
-2. To check the archive, run `Get-FileHash .\Token-Monitor-1.5.0-windows-x64.zip -Algorithm SHA256` in PowerShell and compare it with the accompanying checksum. Use the actual archive name if you downloaded a different architecture or version.
+2. To check the archive, run `Get-FileHash .\Token-Monitor-1.5.1-windows-x64.zip -Algorithm SHA256` in PowerShell and compare it with the accompanying checksum. Use the actual archive name if you downloaded a different architecture or version.
 3. Extract the entire ZIP to a folder you can keep, such as `%LOCALAPPDATA%\Programs\TokenMonitor`. Run `TokenMonitor.exe` from that folder. A self-contained release includes its .NET runtime.
-4. Click the tray icon to open the panel. Right-click it to open Settings, refresh, or quit.
+4. Click the tray icon to open the **Limits** and **Local tokens** panel. Use **Esc** to close it. Right-click the tray icon to open Settings, refresh, or quit.
 
 A development package may be unsigned. If Windows blocks an archive or executable, confirm its source and check the warning. You can also build the app locally using the steps below.
 

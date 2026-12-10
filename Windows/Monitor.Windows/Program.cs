@@ -28,31 +28,47 @@ internal static partial class Program
     {
         var now = DateTimeOffset.Now;
         var preferences = Preferences.Default();
+        static Tokens Counts(long total) => Tokens.Measured(total * 89 / 100, total * 67 / 100, total - total * 89 / 100);
         var usage = new Usage();
-        usage.Days[^1] = Tokens.Measured(20000, 9500, 1300);
-        usage.RecentHours[^1] = usage.Today;
-        usage.QuotaHistory.Add(new(QuotaInterval.FiveHours, now, 0.45, now.AddHours(2)));
-        var snapshot = new Snapshot(now, new Dictionary<Provider, Usage> { [Provider.Codex] = usage }, new Dictionary<Guid, Usage>());
+        long[] recent = [0, 0, 180000, 0, 610000, 370000, 2200000, 1280000, 580000, 3950000, 2350000, 1170000];
+        long[] days = [5050000, 14900000, 8790000, 6300000, 16000000, 7120000, 12690000];
+        for (var i = 0; i < recent.Length; i++) usage.RecentHours[i] = Counts(recent[i]);
+        for (var i = 0; i < days.Length; i++) usage.Days[i] = Counts(days[i]);
+        for (var i = 0; i <= 8; i++)
+        {
+            var observation = now.AddMinutes((i - 8) * 78);
+            usage.QuotaHistory.Add(new(QuotaInterval.FiveHours, observation, 0.10 + 0.06 * i, now.AddHours(2)));
+            usage.QuotaHistory.Add(new(QuotaInterval.Week, observation, 0.06 + 0.01 * i, now.AddDays(4)));
+        }
+        var agy = new Usage();
+        agy.Days[^1] = Counts(1580000);
+        var snapshot = new Snapshot(now, new Dictionary<Provider, Usage> { [Provider.Codex] = usage, [Provider.Antigravity] = agy },
+                                    new Dictionary<Guid, Usage>());
         var quotas = new Dictionary<Provider, QuotaReport>
         {
-            [Provider.Codex] = new(new QuotaWindow(0.55, now.AddHours(2)), new QuotaWindow(0.82, now.AddDays(4)), now, QuotaState.Available)
+            [Provider.Codex] = new(new QuotaWindow(0.42, now.AddHours(2)), new QuotaWindow(0.86, now.AddDays(4)), now, QuotaState.Available),
+            [Provider.Antigravity] = new(new QuotaWindow(0.91, now.AddHours(4)), new QuotaWindow(0.68, now.AddDays(5)), now, QuotaState.Available)
         };
         using var dashboard = new DashboardForm(() => { }, () => { });
         dashboard.Present(preferences, snapshot, quotas, new Dictionary<Provider, List<QuotaPoint>>(), false, false);
         dashboard.Show();
-        Application.DoEvents();
-        using var bitmap = new Bitmap(dashboard.Width, dashboard.Height);
-        dashboard.DrawToBitmap(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
-        VerifyDashboardPixels(bitmap);
+        CaptureDashboard(dashboard, Path.ChangeExtension(image, "limits.png"));
         dashboard.SwitchTab(true);
         dashboard.ExpandForPreview(Provider.Codex);
-        Application.DoEvents();
-        dashboard.DrawToBitmap(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
-        VerifyDashboardPixels(bitmap);
-        bitmap.Save(image, System.Drawing.Imaging.ImageFormat.Png);
+        CaptureDashboard(dashboard, image);
         using var settings = new SettingsForm(preferences);
         settings.CreateControl();
         if (!settings.Result.Enabled.SetEquals(preferences.Enabled)) throw new InvalidOperationException("Settings did not preserve the selected providers.");
+    }
+
+    private static void CaptureDashboard(DashboardForm form, string image)
+    {
+        Application.DoEvents();
+        form.Refresh();
+        using var bitmap = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
+        bitmap.Save(image, System.Drawing.Imaging.ImageFormat.Png);
+        VerifyDashboardPixels(bitmap);
     }
 
     private static void VerifyDashboardPixels(Bitmap image)
