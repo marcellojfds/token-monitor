@@ -11,11 +11,8 @@ internal sealed class DashboardForm : Form
     private static readonly Color ChartFill = Color.FromArgb(33, 66, 92);
     private static readonly Dictionary<(float, bool), Font> Fonts = [];
 
-    private readonly FlowLayoutPanel cards = new()
-    {
-        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-        AutoScroll = true, BackColor = Color.Transparent, Margin = Padding.Empty
-    };
+    private readonly DashboardViewport viewport = new();
+    private FlowLayoutPanel Cards => viewport.Items;
     private readonly Label status = Label("", 7.5f, false, Muted);
     private readonly Label subtitle = Label("", 8.5f, false, Muted);
     private readonly DashboardButton limits = Button(Tr("Limits"));
@@ -109,11 +106,15 @@ internal sealed class DashboardForm : Form
         footer.Controls.Add(status, 0, 0);
         footer.Controls.Add(hideHint, 1, 0);
         layout.Controls.Add(heading, 0, 0);
-        layout.Controls.Add(cards, 0, 1);
+        layout.Controls.Add(viewport, 0, 1);
         layout.Controls.Add(footer, 0, 2);
         Controls.Add(layout);
         SizeChanged += (_, _) => ApplyCorners();
-        cards.SizeChanged += (_, _) => ResizeCards();
+        MouseWheel += (_, e) =>
+        {
+            if (viewport.ClientRectangle.Contains(viewport.PointToClient(Cursor.Position)))
+                viewport.ScrollWheel(e.Delta);
+        };
         ApplyCorners();
         SwitchTab(false);
     }
@@ -208,23 +209,23 @@ internal sealed class DashboardForm : Form
 
     private void Render()
     {
-        var scroll = -cards.AutoScrollPosition.Y;
-        cards.SuspendLayout();
+        var scroll = viewport.Offset;
+        Cards.SuspendLayout();
         try
         {
-            foreach (Control current in cards.Controls.Cast<Control>().ToArray()) current.Dispose();
+            foreach (Control current in Cards.Controls.Cast<Control>().ToArray()) current.Dispose();
             if (showingLocal) RenderLocal();
             else RenderLimits();
-            ResizeCards();
         }
-        finally { cards.ResumeLayout(); }
+        finally { Cards.ResumeLayout(); }
 
+        viewport.Reflow();
         refreshButton.Enabled = !busy;
         status.Text = failed ? Tr("Refresh failed. Try again.")
             : !showingLocal ? "" : busy ? Tr("Reading session history…")
             : snapshot is { } fresh ? F("Updated {0}", fresh.Updated.ToLocalTime().ToString("t")) : "";
         FitHeight(Screen.FromControl(this).WorkingArea.Height);
-        cards.AutoScrollPosition = new Point(0, scroll);
+        viewport.Offset = scroll;
     }
 
     private void FitHeight(int available)
@@ -234,8 +235,8 @@ internal sealed class DashboardForm : Form
         try
         {
             var scale = DeviceDpi / 96f;
-            var width = Math.Max(235, cards.ClientSize.Width);
-            var content = cards.Controls.Cast<Control>().Sum(item => item.GetPreferredSize(new Size(width, 0)).Height + item.Margin.Vertical);
+            var width = Math.Max(235, viewport.ClientSize.Width);
+            var content = viewport.ContentHeight;
             var outer = layout.Padding.Vertical + layout.Controls[0].GetPreferredSize(new Size(width, 0)).Height + (int)(27 * scale);
             var maximum = Math.Max((int)(166 * scale), Math.Min((int)(586 * scale), available - (int)(28 * scale)));
             var next = Math.Clamp(content + outer, (int)(166 * scale), maximum);
@@ -247,19 +248,12 @@ internal sealed class DashboardForm : Form
         finally { sizing = false; }
     }
 
-    private void ResizeCards()
-    {
-        var width = Math.Max(235, cards.ClientSize.Width - 1);
-        foreach (Control item in cards.Controls)
-            if (item.Width != width) item.Width = width;
-    }
-
     private void RenderLimits()
     {
         var shown = preferences.Enabled.Where(provider => provider.HasQuota()).Order().ToArray();
         if (shown.Length == 0)
         {
-            cards.Controls.Add(Label(Tr("Enable Codex or Antigravity in Settings to view account quotas."), 8, false, Muted));
+            Cards.Controls.Add(Label(Tr("Enable Codex or Antigravity in Settings to view account quotas."), 8, false, Muted));
             return;
         }
 
@@ -278,7 +272,7 @@ internal sealed class DashboardForm : Form
                 Row(card, Label(F("Checked {0}", report.CheckedAt.ToLocalTime().ToString("t")), 7.8f, false, Muted));
             else Row(card, Label(report is null && busy ? Tr("Checking…")
                 : QuotaStatus(report?.State ?? QuotaState.Unavailable), 8, false, Muted));
-            cards.Controls.Add(card);
+            Cards.Controls.Add(card);
         }
     }
 
@@ -314,7 +308,7 @@ internal sealed class DashboardForm : Form
         }
 
         if (preferences.Enabled.Count == 0 && preferences.Manual.Count == 0)
-            cards.Controls.Add(Label(Tr("Enable providers in Settings to view local usage."), 8, false, Muted));
+            Cards.Controls.Add(Label(Tr("Enable providers in Settings to view local usage."), 8, false, Muted));
     }
 
     private void AddUsageCard(string id, string name, Usage? usage, Color tint, Provider? provider)
@@ -331,8 +325,8 @@ internal sealed class DashboardForm : Form
             Render();
             if (expanded == id)
             {
-                var item = cards.Controls.Cast<Control>().FirstOrDefault(control => Equals(control.Tag, id));
-                if (item is not null) cards.ScrollControlIntoView(item);
+                var item = Cards.Controls.Cast<Control>().FirstOrDefault(control => Equals(control.Tag, id));
+                if (item is not null) viewport.Reveal(item);
             }
         }
 
@@ -386,7 +380,7 @@ internal sealed class DashboardForm : Form
             }
             Row(group, detail);
         }
-        cards.Controls.Add(group);
+        Cards.Controls.Add(group);
     }
 
     private static void MakeClickable(Control control, Control button, Action click)
@@ -413,13 +407,15 @@ internal sealed class DashboardForm : Form
         return panel;
     }
 
-    internal static string SplitCounts(Tokens counts) =>
-        $"{Tr("Input")} {counts.Input:N0}   ·   {Tr("Cache")} {counts.Cached:N0}   ·   {Tr("Output")} {counts.Output:N0}";
-
     private static Control ProviderTitle(string name, string symbol, Color tint)
     {
-        var panel = Columns(SizeType.Absolute, 22, SizeType.Percent, 100);
-        panel.Controls.Add(Label(symbol, 10, true, tint), 0, 0);
+        var panel = Columns(SizeType.Absolute, 26, SizeType.Percent, 100);
+        var icon = Label(symbol, 8.4f, true, tint);
+        icon.AutoSize = false;
+        icon.Size = new Size(25, 16);
+        icon.AutoEllipsis = true;
+        icon.TextAlign = ContentAlignment.MiddleLeft;
+        panel.Controls.Add(icon, 0, 0);
         panel.Controls.Add(Label(name, 9.2f, true, Ink), 1, 0);
         return panel;
     }

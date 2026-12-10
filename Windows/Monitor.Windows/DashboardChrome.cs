@@ -123,3 +123,148 @@ internal sealed class DashboardButton : Button
     protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
 }
+
+internal sealed class DashboardViewport : Panel
+{
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public FlowLayoutPanel Items { get; } = new()
+    {
+        FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.Transparent,
+        Margin = Padding.Empty, Padding = Padding.Empty, TabStop = false
+    };
+
+    private int offset;
+    private int contentHeight;
+    private int dragStart;
+    private int dragOffset;
+    private bool reflowing;
+
+    public DashboardViewport()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+        Dock = DockStyle.Fill;
+        BackColor = Color.Transparent;
+        Margin = Padding.Empty;
+        Controls.Add(Items);
+        Items.ControlAdded += (_, e) => TrackFocus(e.Control);
+    }
+
+    internal int ContentHeight => contentHeight;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Offset
+    {
+        get => offset;
+        set
+        {
+            var next = Math.Clamp(value, 0, ScrollRange);
+            if (next == offset && Items.Top == -next) return;
+            offset = next;
+            Items.Top = -next;
+            Invalidate();
+        }
+    }
+
+    private int ScrollRange => Math.Max(0, contentHeight - ClientSize.Height);
+    private int Gutter => (int)Math.Ceiling(7 * DeviceDpi / 96f);
+    private int ThumbHeight => Math.Max(19, (int)((long)ClientSize.Height * ClientSize.Height / Math.Max(1, contentHeight)));
+    private int ThumbTravel => Math.Max(1, ClientSize.Height - ThumbHeight);
+
+    public void Reflow()
+    {
+        if (reflowing || Items is null || ClientSize.Width < 20) return;
+        reflowing = true;
+        Items.SuspendLayout();
+        try
+        {
+            var width = ClientSize.Width;
+            contentHeight = LayoutItems(width);
+            if (ScrollRange > 0)
+            {
+                width -= Gutter;
+                contentHeight = LayoutItems(width);
+            }
+            Items.Size = new Size(width, contentHeight);
+        }
+        finally
+        {
+            Items.ResumeLayout();
+            reflowing = false;
+        }
+        Offset = offset;
+        Invalidate();
+    }
+
+    private int LayoutItems(int width)
+    {
+        var fixedWidth = new Size(width, 0);
+        var height = 0;
+        foreach (Control item in Items.Controls)
+        {
+            // FlowLayoutPanel otherwise shrinks auto-sized cards to their text.
+            item.MinimumSize = fixedWidth;
+            item.MaximumSize = fixedWidth;
+            item.Width = width;
+            height += item.GetPreferredSize(fixedWidth).Height + item.Margin.Vertical;
+        }
+        return height;
+    }
+
+    public void Reveal(Control item)
+    {
+        var location = Items.PointToClient(item.PointToScreen(Point.Empty));
+        if (location.Y < offset) Offset = location.Y;
+        else if (location.Y + item.Height > offset + Height)
+            Offset = Math.Min(location.Y, location.Y + item.Height - Height);
+    }
+
+    public void ScrollWheel(int delta) => Offset -= delta * (int)(43 * DeviceDpi / 96f) / 120;
+
+    private void TrackFocus(Control? control)
+    {
+        if (control is null) return;
+        if (control.TabStop) control.Enter += (_, _) => Reveal(control);
+        foreach (Control child in control.Controls) TrackFocus(child);
+    }
+
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Reflow(); }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (e is HandledMouseEventArgs handled) handled.Handled = true;
+        ScrollWheel(e.Delta);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (ScrollRange <= 0 || Height < 20) return;
+        var y = (float)offset / ScrollRange * ThumbTravel;
+        DashboardChrome.PaintRound(e.Graphics, new RectangleF(Width - Gutter + 3, y, 3, ThumbHeight),
+                                   1.5f, Color.FromArgb(160, DashboardChrome.Muted), Color.Transparent);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (ScrollRange <= 0 || e.X < Width - Gutter || e.Button != MouseButtons.Left) return;
+        var thumbTop = (float)offset / ScrollRange * ThumbTravel;
+        if (e.Y < thumbTop || e.Y > thumbTop + ThumbHeight)
+            Offset = (int)((e.Y - ThumbHeight / 2f) * ScrollRange / ThumbTravel);
+        dragStart = e.Y;
+        dragOffset = offset;
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (Capture)
+            Offset = dragOffset + (int)((long)(e.Y - dragStart) * ScrollRange / ThumbTravel);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        Capture = false;
+        base.OnMouseUp(e);
+    }
+}

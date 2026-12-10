@@ -46,7 +46,7 @@ internal sealed class UsageChart : ChartControl
         start = end.AddHours(-Usage.Hours);
         peak = Enumerable.Range(0, hours.Length).MaxBy(i => hours[i].Total);
         active = peak;
-        Height = showCounts ? 130 : 112;
+        Height = showCounts ? 145 : 111;
         AccessibleName = Tr("Last 12 hours");
         SetAccessibleValue();
     }
@@ -81,7 +81,17 @@ internal sealed class UsageChart : ChartControl
         var from = start.AddHours(active);
         Write(g, $"{from.ToLocalTime():t}–{from.AddHours(1).ToLocalTime():t}   ·   {hours[active].Total:N0} {Tr("Tokens").ToLowerInvariant()}",
               2, top + height + 20, Ink);
-        if (showCounts) Write(g, DashboardForm.SplitCounts(hours[active]), 2, top + height + 38, Muted);
+        if (showCounts)
+        {
+            var selected = hours[active];
+            var fields = new[] { ("Input", selected.Input), ("Cache", selected.Cached), ("Output", selected.Output) };
+            for (var i = 0; i < fields.Length; i++)
+            {
+                var column = 2 + i * (Width - 3) / fields.Length;
+                Write(g, Tr(fields[i].Item1), column, top + height + 37, Muted);
+                Write(g, fields[i].Item2.ToString("N0"), column, top + height + 51, Ink);
+            }
+        }
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
