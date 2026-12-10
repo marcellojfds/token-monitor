@@ -1,0 +1,7 @@
+.DS_Store
+*.app/
+.build/
+dist/
+.execution-board/
+arvore-agentes.json
+/docs/project/

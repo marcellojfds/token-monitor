@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/monitor-tokens-test.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+
+xcrun swiftc -module-cache-path "$stage/module-cache" \
+    "$root"/Sources/{AdditionalUsage,Localization,ProviderSettings,Usage}.swift \
+    "$root/Tests/UsageTests.swift" -o "$stage/usage-tests"
+"$stage/usage-tests"
