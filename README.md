@@ -17,15 +17,25 @@ Os cards mostram o total de hoje ou dos últimos sete dias. O gráfico discrimin
 
 ## Instalar pelo código-fonte
 
-Requer **macOS 14 Sonoma ou posterior**, em Apple Silicon ou Intel, e as ferramentas de linha de comando do Xcode. Baixe o código em **Releases** ou clone o repositório. Use os comandos abaixo na pasta do projeto.
+Requer **macOS 14 Sonoma ou posterior**, em Apple Silicon ou Intel, e as ferramentas de linha de comando do Xcode. Baixe o código em **Releases** ou clone o repositório. No app **Terminal** do macOS, entre na pasta do projeto e use os comandos abaixo.
 
 ```sh
 xcode-select --install  # se as ferramentas ainda não estiverem instaladas
-./build.sh
-open 'Monitor de Tokens.app'
+./build.sh "$HOME/Applications/Monitor de Tokens.app"
+open "$HOME/Applications"
 ```
 
-Abra **Ajustes** pela engrenagem para ativar outras fontes. Para iniciar no login, mova o app para Aplicativos e selecione **Abrir ao iniciar sessão** no menu do ícone. As cotas usam os CLIs instalados e já autenticados. Para AGY, use a versão 1.1.11 ou posterior. Os leitores de histórico também funcionam com registros das sessões de CLIs que já foram removidos do Mac.
+No Finder, clique duas vezes em **Monitor de Tokens.app**. O ícone de gráfico aparece na barra de menus.
+
+*On macOS, run the build from Terminal and open the resulting app in Finder. The app appears in the menu bar. A Codex session may have enough permission to compile and test the code while lacking access to the graphical desktop needed to launch the app.*
+
+Abra **Ajustes** pela engrenagem para ativar outras fontes. Para iniciar no login, selecione **Abrir ao iniciar sessão** no menu do ícone. As cotas usam os CLIs instalados e já autenticados. Para AGY, use a versão 1.1.11 ou posterior. Os leitores de histórico também funcionam com registros das sessões de CLIs que já foram removidos do Mac.
+
+### Se a instalação falhar
+
+- **`SwiftUIMacros` ausente ao compilar.** Selecione uma instalação do Xcode cujo compilador e SDK funcionem juntos. Por exemplo, se a versão estável estiver em `/Applications/Xcode.app`, execute `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./build.sh "$HOME/Applications/Monitor de Tokens.app"`. Se precisar especificar um SDK já instalado, o build e os testes aceitam `SDKROOT`.
+- **FinderInfo ou resource fork na verificação de assinatura.** Execute o build novamente para substituir a cópia antiga por um bundle novo. Para conferir a assinatura, execute `codesign --verify --deep --strict "$HOME/Applications/Monitor de Tokens.app"`.
+- **O app abre pelo Finder?** Se o Codex reportar `-10827` ou não conseguir acessar o desktop, faça a primeira abertura pelo Finder. Se o Finder também falhar, guarde a mensagem exata do macOS para identificar a causa. O ZIP de teste da release usa assinatura ad hoc. A instalação pelo código-fonte compila no próprio Mac.
 
 ## Dados e privacidade
 

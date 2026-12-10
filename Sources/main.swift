@@ -1,4 +1,6 @@
 import AppKit
+import CoreGraphics
+import Darwin
 import ServiceManagement
 import SwiftUI
 
@@ -242,6 +244,10 @@ if CommandLine.arguments.contains("--snapshot") {
     }
     let data = try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: probes))
     FileHandle.standardOutput.write(data + Data([10]))
+} else if CGSessionCopyCurrentDictionary() == nil {
+    let message = l10n("Abra o Monitor de Tokens pelo Finder em uma sessão gráfica do macOS.")
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(EXIT_FAILURE)
 } else {
     MainActor.assumeIsolated {
         let app = NSApplication.shared
