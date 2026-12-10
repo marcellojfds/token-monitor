@@ -5,3 +5,5 @@ dist/
 .execution-board/
 arvore-agentes.json
 /docs/project/
+/Windows/**/bin/
+/Windows/**/obj/

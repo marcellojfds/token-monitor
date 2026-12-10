@@ -1,0 +1,23 @@
+The Windows distribution contains the following components.
+
+.NET runtime and Windows Forms
+.NET Foundation and Contributors
+MIT license in dotnet-MIT.txt. Runtime notices are in dotnet-notices.txt.
+https://github.com/dotnet/runtime
+https://github.com/dotnet/winforms
+
+Microsoft.Data.Sqlite
+Copyright Microsoft Corporation. All rights reserved.
+The MIT permissions and warranty disclaimer are in dotnet-MIT.txt.
+https://github.com/dotnet/efcore
+
+SQLitePCLRaw
+Copyright 2014-2024 SourceGear, LLC
+Apache License, Version 2.0. The license is in Apache-2.0.txt.
+https://github.com/ericsink/SQLitePCL.raw
+SQLite itself is in the public domain. https://sqlite.org/copyright.html
+
+ZstdSharp.Port
+Copyright Oleg Stepanischev 2026
+MIT license in ZstdSharp-MIT.txt.
+https://github.com/oleg-st/ZstdSharp
