@@ -410,12 +410,7 @@ internal sealed class DashboardForm : Form
     private static Control ProviderTitle(string name, string symbol, Color tint)
     {
         var panel = Columns(SizeType.Absolute, 26, SizeType.Percent, 100);
-        var icon = Label(symbol, 8.4f, true, tint);
-        icon.AutoSize = false;
-        icon.Size = new Size(25, 16);
-        icon.AutoEllipsis = true;
-        icon.TextAlign = ContentAlignment.MiddleLeft;
-        panel.Controls.Add(icon, 0, 0);
+        panel.Controls.Add(new ProviderMark(symbol, tint) { Size = new Size(25, 16) }, 0, 0);
         panel.Controls.Add(Label(name, 9.2f, true, Ink), 1, 0);
         return panel;
     }
@@ -516,6 +511,14 @@ internal sealed class DashboardForm : Form
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
         }
+    }
+
+    private sealed class ProviderMark(string symbol, Color tint) : TransparentMeter
+    {
+        protected override void OnPaint(PaintEventArgs e) =>
+            TextRenderer.DrawText(e.Graphics, symbol, Typography(8.4f, true), ClientRectangle, tint,
+                                  TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
+                                  TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
     }
 
     private sealed class QuotaMeter(double quota, Color tint) : TransparentMeter
