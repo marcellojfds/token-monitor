@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Win32;
 using TokenMonitor.Core;
 using static TokenMonitor.Windows.UiText;
@@ -87,9 +88,13 @@ internal static partial class Program
                 throw new InvalidOperationException("Enabling Claude did not immediately show its card on the main panel.");
 
             var projects = Directory.CreateDirectory(Path.Combine(fixture, "claude", "projects"));
-            File.WriteAllText(Path.Combine(projects.FullName, "session.jsonl"), $$"""
-                {"type":"assistant","timestamp":"{{now:O}}","message":{"id":"example","usage":{"input_tokens":32,"output_tokens":10}}}
-                """);
+            var transcript = JsonSerializer.Serialize(new
+            {
+                type = "assistant",
+                timestamp = now,
+                message = new { id = "example", usage = new { input_tokens = 32, output_tokens = 10 } }
+            });
+            File.WriteAllText(Path.Combine(projects.FullName, "session.jsonl"), transcript);
             var paths = new ProviderPaths(fixture, fixture, projects.Parent!.FullName, fixture, fixture, fixture, Path.Combine(fixture, "unused.db"));
             var claudeSnapshot = new UsageReader(paths).Read(new Preferences([Provider.Claude], []), now);
             dashboard.Present(enabled, claudeSnapshot, quotas, liveHistory, false, false);
