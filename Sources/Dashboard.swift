@@ -16,6 +16,7 @@ final class DashboardModel: ObservableObject {
     @Published var localListHeightLimit: CGFloat = 530
     @Published private(set) var quotas: [QuotaProvider: QuotaStatus] = [:]
     @Published private(set) var preferences = ProviderPreferences.load()
+    @Published private(set) var recentlyEnabled: LocalSource?
     private var pendingRefresh = false
     private let reader = UsageReader()
     private let queue = DispatchQueue(label: "br.com.local.monitor-tokens.scan", qos: .utility)
@@ -41,8 +42,14 @@ final class DashboardModel: ObservableObject {
     }
 
     func setEnabled(_ enabled: Bool, for source: LocalSource) {
-        if enabled { preferences.enabled.insert(source) }
-        else { preferences.enabled.remove(source) }
+        guard preferences.enabled.contains(source) != enabled else { return }
+        if enabled {
+            preferences.enabled.insert(source)
+            recentlyEnabled = source
+        } else {
+            preferences.enabled.remove(source)
+            if recentlyEnabled == source { recentlyEnabled = nil }
+        }
         preferencesChanged()
         if enabled, source == .codex || source == .antigravity { refreshQuotas(force: true) }
     }
@@ -127,6 +134,18 @@ struct Dashboard: View {
     @State private var expandedProvider: LocalProvider?
     @State private var localListHeight: CGFloat = 333
 
+    private var localOnlySources: [LocalSource] {
+        let sources = LocalSource.allCases.filter {
+            model.preferences.enabled.contains($0) && !ProviderPreferences.defaultSources.contains($0)
+        }
+        guard let recent = model.recentlyEnabled, sources.contains(recent) else { return sources }
+        return [recent] + sources.filter { $0 != recent }
+    }
+
+    private var showsHomeUsage: Bool {
+        !localOnlySources.isEmpty || !model.preferences.manual.isEmpty
+    }
+
     private let codexColor = Color(light: 0x146a53, dark: 0x6de0b9)
     private let geminiColor = Color(light: 0x3b59b4, dark: 0x9eafff)
     private let claudeColor = Color(light: 0x99512d, dark: 0xefab81)
@@ -138,7 +157,8 @@ struct Dashboard: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(l10n("Monitor de Tokens")).font(.system(size: 17, weight: .semibold))
-                    Text(l10n(localTokens ? "Sessões locais deste Mac" : "Cota restante e próxima renovação"))
+                    Text(l10n(localTokens ? "Sessões locais deste Mac" :
+                                        showsHomeUsage ? "Cotas e uso local" : "Cota restante e próxima renovação"))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -184,24 +204,15 @@ struct Dashboard: View {
                     .accessibilityLabel(l10n("Período"))
                     .frame(maxWidth: 182)
                 }
-                localCards
+            }
+            if localTokens || showsHomeUsage {
+                usageCards
             } else {
-                if model.preferences.enabled.contains(.codex) {
-                    QuotaCard(name: LocalSource.codex.name, icon: LocalSource.codex.icon,
-                              tint: codexColor, provider: .codex, status: model.quotas[.codex])
-                }
-                if model.preferences.enabled.contains(.antigravity) {
-                    QuotaCard(name: LocalSource.antigravity.name, icon: LocalSource.antigravity.icon,
-                              tint: geminiColor, provider: .antigravity, status: model.quotas[.antigravity])
-                }
-                if model.preferences.enabled.isDisjoint(with: ProviderPreferences.defaultSources) {
-                    Text(l10n("Cotas automáticas disponíveis para Codex e AGY."))
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
+                quotaCards
             }
 
             HStack {
-                if localTokens { Text(statusLine) }
+                if localTokens || showsHomeUsage { Text(statusLine) }
                 Spacer()
                 Text(l10n(model.pinned ? "Clique no ícone para fechar" : "Clique no ícone para fixar"))
             }
@@ -212,14 +223,39 @@ struct Dashboard: View {
         .padding(14)
         .frame(width: 333)
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: model.recentlyEnabled) { _, source in
+            if source != nil { localTokens = false }
+        }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSizeChanged($0) }
     }
 
-    private var localCards: some View {
+    @ViewBuilder
+    private var quotaCards: some View {
+        if model.preferences.enabled.contains(.codex) {
+            QuotaCard(name: LocalSource.codex.name, icon: LocalSource.codex.icon,
+                      tint: codexColor, provider: .codex, status: model.quotas[.codex])
+        }
+        if model.preferences.enabled.contains(.antigravity) {
+            QuotaCard(name: LocalSource.antigravity.name, icon: LocalSource.antigravity.icon,
+                      tint: geminiColor, provider: .antigravity, status: model.quotas[.antigravity])
+        }
+        if !showsHomeUsage && model.preferences.enabled.isDisjoint(with: ProviderPreferences.defaultSources) {
+            Text(l10n("Cotas automáticas disponíveis para Codex e AGY."))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    private var usageCards: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 11) {
-                    ForEach(LocalSource.allCases.filter { model.preferences.enabled.contains($0) }) { source in
+                    if !localTokens {
+                        Text(l10n("Uso local de hoje"))
+                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id("home-usage")
+                    }
+                    ForEach(localTokens ? LocalSource.allCases.filter { model.preferences.enabled.contains($0) } : localOnlySources) { source in
                         localCard(.source(source), name: source.name, icon: source.icon,
                                   tint: color(for: source), usage: model.snapshot?.usage(for: source),
                                   quotaProvider: source == .codex ? .codex : source == .antigravity ? .antigravity : nil)
@@ -229,7 +265,9 @@ struct Dashboard: View {
                                   tint: manualColor, usage: model.snapshot?.manual?[source.id],
                                   quotaProvider: nil, manual: true)
                     }
-                    if model.preferences.enabled.isEmpty && model.preferences.manual.isEmpty {
+                    if !localTokens {
+                        quotaCards
+                    } else if model.preferences.enabled.isEmpty && model.preferences.manual.isEmpty {
                         Text(l10n("Use Ajustes para ativar um provedor."))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
@@ -239,6 +277,13 @@ struct Dashboard: View {
                 }
             }
             .frame(height: min(localListHeight, model.localListHeightLimit))
+            .onChange(of: localTokens) { _, isLocal in
+                if !isLocal { proxy.scrollTo("home-usage", anchor: .top) }
+            }
+            .onChange(of: model.recentlyEnabled) { _, source in
+                guard let source else { return }
+                DispatchQueue.main.async { proxy.scrollTo(LocalProvider.source(source), anchor: .top) }
+            }
             .onChange(of: expandedProvider) { _, provider in
                 guard let provider else { return }
                 DispatchQueue.main.async { proxy.scrollTo(provider, anchor: .top) }
@@ -250,8 +295,9 @@ struct Dashboard: View {
                            usage: ProviderUsage?, quotaProvider: QuotaProvider?, manual: Bool = false) -> some View {
         let expanded = expandedProvider == provider
         return VStack(alignment: .leading, spacing: 5) {
-            ProviderCard(name: name, icon: icon, tint: tint, usage: usage, showWeek: showWeek,
-                         expanded: expanded, manual: manual) {
+            ProviderCard(name: name, icon: icon, tint: tint, usage: usage, showWeek: localTokens && showWeek,
+                         expanded: expanded, manual: manual,
+                         isClaude: provider == .source(.claude)) {
                 expandedProvider = expanded ? nil : provider
             }
             if expanded {
@@ -367,6 +413,7 @@ private struct ProviderCard: View {
     let showWeek: Bool
     let expanded: Bool
     let manual: Bool
+    let isClaude: Bool
     let onToggle: () -> Void
 
     private var counts: Tokens? {
@@ -429,7 +476,9 @@ private struct ProviderCard: View {
                 }
             } else if counts?.total ?? 0 == 0 {
                 Text(l10n(usage == nil && !manual ? "Lendo registros…" :
-                          manual ? "Sem lançamentos manuais no período" : "Sem registros locais no período"))
+                          manual ? "Sem lançamentos manuais no período" :
+                          isClaude && usage?.week.total == 0 ? "Sem uso local. Abra uma sessão no Claude Code." :
+                          "Sem registros locais no período"))
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .frame(height: 27, alignment: .center)

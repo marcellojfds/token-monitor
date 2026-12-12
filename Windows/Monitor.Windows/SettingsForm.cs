@@ -6,7 +6,7 @@ namespace TokenMonitor.Windows;
 internal sealed class SettingsForm : Form
 {
     private readonly Provider[] providers = Enum.GetValues<Provider>();
-    private readonly CheckedListBox sources = new() { CheckOnClick = true, Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly CheckedListBox sources = new() { Name = "local-providers", CheckOnClick = true, Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly ListBox manualList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox name = new() { MaxLength = 70, PlaceholderText = Tr("Provider name"), Width = 163 };
     private readonly TextBox count = new() { MaxLength = 24, PlaceholderText = Tr("Tokens"), Width = 163 };
@@ -15,7 +15,7 @@ internal sealed class SettingsForm : Form
 
     public Preferences Result => new(sources.CheckedIndices.Cast<int>().Select(index => providers[index]).ToHashSet(), manual);
 
-    public SettingsForm(Preferences current)
+    public SettingsForm(Preferences current, Func<Provider, bool, bool> setProviderEnabled)
     {
         manual = current.Copy().Manual;
         Text = Tr("Settings");
@@ -29,11 +29,17 @@ internal sealed class SettingsForm : Form
         ClientSize = new Size(425, 495);
 
         foreach (var provider in providers) sources.Items.Add(provider.Name(), current.Enabled.Contains(provider));
+        sources.ItemCheck += (_, e) =>
+        {
+            if (!setProviderEnabled(providers[e.Index], e.NewValue == CheckState.Checked))
+                e.NewValue = e.CurrentValue;
+        };
         LoadManualList();
-        var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 7, Dock = DockStyle.Fill, Padding = new(12) };
+        var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 8, Dock = DockStyle.Fill, Padding = new(12) };
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 49));
+        layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 51));
         layout.RowStyles.Add(new(SizeType.AutoSize));
@@ -41,15 +47,16 @@ internal sealed class SettingsForm : Form
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(new Label { Text = Tr("Local providers"), AutoSize = true }, 0, 0);
         layout.Controls.Add(sources, 0, 1);
-        layout.Controls.Add(new Label { Text = Tr("Manual providers"), AutoSize = true }, 0, 2);
-        layout.Controls.Add(manualList, 0, 3);
+        layout.Controls.Add(new Label { Text = Tr("Local providers update immediately."), AutoSize = true }, 0, 2);
+        layout.Controls.Add(new Label { Text = Tr("Manual providers"), AutoSize = true }, 0, 3);
+        layout.Controls.Add(manualList, 0, 4);
         var edits = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         var addRow = Row(name, Action("Add", Add), Action("Remove", Remove));
         var recordRow = Row(count, Action("Record", Record));
         edits.Controls.Add(addRow);
         edits.Controls.Add(recordRow);
-        layout.Controls.Add(edits, 0, 4);
-        layout.Controls.Add(feedback, 0, 5);
+        layout.Controls.Add(edits, 0, 5);
+        layout.Controls.Add(feedback, 0, 6);
 
         var cancel = new Button { Text = Tr("Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
         var save = new Button { Text = Tr("Save"), AutoSize = true, DialogResult = DialogResult.OK };
@@ -57,7 +64,7 @@ internal sealed class SettingsForm : Form
         footer.FlowDirection = FlowDirection.RightToLeft;
         footer.Dock = DockStyle.Fill;
         CancelButton = cancel;
-        layout.Controls.Add(footer, 0, 6);
+        layout.Controls.Add(footer, 0, 7);
         Controls.Add(layout);
     }
 

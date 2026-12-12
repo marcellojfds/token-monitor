@@ -34,6 +34,9 @@
 "Saída" = "Saída";
 "Tokens em cache já incluídos na entrada" = "Tokens em cache já incluídos na entrada";
 "Lendo registros…" = "Lendo registros…";
+"Cotas e uso local" = "Cotas e uso local";
+"Uso local de hoje" = "Uso local de hoje";
+"Sem uso local. Abra uma sessão no Claude Code." = "Sem uso local. Abra uma sessão no Claude Code.";
 "Sem registros locais no período" = "Sem registros locais no período";
 "Tokens por dia nos últimos 7 dias, da esquerda para a direita" = "Tokens por dia nos últimos 7 dias, da esquerda para a direita";
 "Últimas 12 horas" = "Últimas 12 horas";

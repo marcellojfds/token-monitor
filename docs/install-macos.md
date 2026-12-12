@@ -23,7 +23,9 @@ Open [Releases](https://github.com/marcellojfds/token-monitor/releases) for avai
 
 ## Set up your providers
 
-Open the gear button and enable the providers you use. For live quotas, install and sign in to the native Codex CLI or the Antigravity CLI. Antigravity needs `agy` version 1.1.11 or later. The app looks for both executables in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, or `/opt/local/bin`.
+Open the gear button and enable the providers you use. The monitor starts reading local sessions immediately. Providers such as Claude Code appear at the top of the main panel with today’s usage. Click a provider card for the last 12 hours or open **Local tokens** to see all enabled providers and the seven-day view. If Claude Code has no local records yet, start a session on this Mac and send a prompt.
+
+For live quotas, install and sign in to the native Codex CLI or the Antigravity CLI. Antigravity needs `agy` version 1.1.11 or later. The app looks for both executables in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, or `/opt/local/bin`.
 
 To start with your Mac, open the icon menu and choose **Launch at Login**. macOS may ask you to enable it in **System Settings → General → Login Items & Extensions**.
 

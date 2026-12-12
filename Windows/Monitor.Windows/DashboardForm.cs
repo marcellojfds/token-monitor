@@ -28,6 +28,7 @@ internal sealed class DashboardForm : Form
     private IReadOnlyDictionary<Provider, QuotaReport> quotas = new Dictionary<Provider, QuotaReport>();
     private IReadOnlyDictionary<Provider, List<QuotaPoint>> history = new Dictionary<Provider, List<QuotaPoint>>();
     private string? expanded;
+    private Provider? recentlyEnabled;
     private bool showingLocal;
     private bool showingWeek;
     private bool busy;
@@ -187,8 +188,14 @@ internal sealed class DashboardForm : Form
         local.Invalidate();
         limits.Invalidate();
         period.Visible = localTokens;
-        subtitle.Text = Tr(localTokens ? "Local sessions on this PC" : "Remaining quota and next reset");
         Render();
+    }
+
+    internal void ShowOnHome(Provider provider)
+    {
+        recentlyEnabled = provider;
+        viewport.Offset = 0;
+        SwitchTab(false);
     }
 
     private void SwitchPeriod(bool lastWeek)
@@ -209,20 +216,34 @@ internal sealed class DashboardForm : Form
 
     private void Render()
     {
+        var homeSources = preferences.Enabled.Where(provider => !provider.HasQuota())
+            .OrderBy(provider => provider != recentlyEnabled).ThenBy(provider => provider).ToArray();
+        var showsHomeUsage = homeSources.Length > 0 || preferences.Manual.Count > 0;
+        subtitle.Text = Tr(showingLocal ? "Local sessions on this PC" :
+                          showsHomeUsage ? "Account limits and local usage" : "Remaining quota and next reset");
         var scroll = viewport.Offset;
         Cards.SuspendLayout();
         try
         {
             foreach (Control current in Cards.Controls.Cast<Control>().ToArray()) current.Dispose();
-            if (showingLocal) RenderLocal();
-            else RenderLimits();
+            if (showingLocal)
+                RenderLocal(preferences.Enabled.Order());
+            else
+            {
+                if (showsHomeUsage)
+                {
+                    Cards.Controls.Add(Label(Tr("Local usage today"), 8.5f, true, Muted, new Padding(0, 0, 0, 5)));
+                    RenderLocal(homeSources);
+                }
+                RenderLimits(showsHomeUsage);
+            }
         }
         finally { Cards.ResumeLayout(); }
 
         viewport.Reflow();
         refreshButton.Enabled = !busy;
         status.Text = failed ? Tr("Refresh failed. Try again.")
-            : !showingLocal ? "" : busy ? Tr("Reading session history…")
+            : !showingLocal && !showsHomeUsage ? "" : busy ? Tr("Reading session history…")
             : snapshot is { } fresh ? F("Updated {0}", fresh.Updated.ToLocalTime().ToString("t")) : "";
         FitHeight(Screen.FromControl(this).WorkingArea.Height);
         viewport.Offset = scroll;
@@ -248,12 +269,13 @@ internal sealed class DashboardForm : Form
         finally { sizing = false; }
     }
 
-    private void RenderLimits()
+    private void RenderLimits(bool showsHomeUsage)
     {
         var shown = preferences.Enabled.Where(provider => provider.HasQuota()).Order().ToArray();
         if (shown.Length == 0)
         {
-            Cards.Controls.Add(Label(Tr("Enable Codex or Antigravity in Settings to view account quotas."), 8, false, Muted));
+            if (!showsHomeUsage)
+                Cards.Controls.Add(Label(Tr("Enable Codex or Antigravity in Settings to view account quotas."), 8, false, Muted));
             return;
         }
 
@@ -291,9 +313,9 @@ internal sealed class DashboardForm : Form
         return column;
     }
 
-    private void RenderLocal()
+    private void RenderLocal(IEnumerable<Provider> sources)
     {
-        foreach (var provider in preferences.Enabled.Order())
+        foreach (var provider in sources)
         {
             Usage? usage = null;
             snapshot?.Local.TryGetValue(provider, out usage);
@@ -315,6 +337,7 @@ internal sealed class DashboardForm : Form
     {
         var group = Stack();
         group.Tag = id;
+        group.Name = "provider-" + id;
         group.Margin = new Padding(0, 0, 0, 7);
         var summary = Card(tint);
         summary.Margin = Padding.Empty;
@@ -340,17 +363,21 @@ internal sealed class DashboardForm : Form
         Row(summary, title);
         if (usage is { } data)
         {
-            var count = showingWeek ? data.Week : data.Today;
+            var weekSelected = showingLocal && showingWeek;
+            var count = weekSelected ? data.Week : data.Today;
             var numbers = Columns(SizeType.Percent, 100, SizeType.AutoSize, 0);
             var total = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, BackColor = Color.Transparent };
             var value = Label(count.Total.ToString("N0"), 16.5f, true, Ink);
+            value.Name = "token-total";
             total.Controls.Add(value);
             total.Controls.Add(Label(Tr("Tokens").ToLowerInvariant(), 7.5f, false, Muted, new Padding(4, 9, 0, 0)));
             numbers.Controls.Add(total, 0, 0);
             if (data.Week.Total > 0)
-                numbers.Controls.Add(new WeekBars(data.Days, tint, showingWeek) { Width = 50, Height = 21, Margin = new(2, 2, 0, 0) }, 1, 0);
+                numbers.Controls.Add(new WeekBars(data.Days, tint, weekSelected) { Width = 50, Height = 21, Margin = new(2, 2, 0, 0) }, 1, 0);
             Row(summary, numbers);
-            if (count.Total == 0) Row(summary, Label(Tr("No usage recorded in this period."), 7.5f, false, Muted));
+            if (count.Total == 0)
+                Row(summary, Label(Tr(provider == Provider.Claude && data.Week.Total == 0
+                    ? "No local usage. Open a Claude Code session." : "No usage recorded in this period."), 7.5f, false, Muted));
             else if (provider.HasValue) Row(summary, Breakdown(count));
             if (data.Unreadable > 0) Row(summary, Label(Tr("Some session files could not be read."), 7.5f, false, Muted));
         }

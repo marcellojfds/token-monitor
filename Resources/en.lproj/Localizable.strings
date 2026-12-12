@@ -1,6 +1,9 @@
 "Monitor de Tokens" = "Token Monitor";
 "Sessões locais deste Mac" = "Local sessions on this Mac";
 "Cota restante e próxima renovação" = "Remaining quota and next reset";
+"Cotas e uso local" = "Account limits and local usage";
+"Uso local de hoje" = "Local usage today";
+"Sem uso local. Abra uma sessão no Claude Code." = "No local usage. Open a Claude Code session.";
 "Atualizar agora" = "Refresh now";
 "Painel" = "View";
 "Limites" = "Limits";

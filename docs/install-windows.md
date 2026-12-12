@@ -5,7 +5,7 @@ Requires Windows 11 on x64 or ARM64. The app appears near the clock in the taskb
 ## Install a release package
 
 1. Open [Releases](https://github.com/marcellojfds/token-monitor/releases) and download the Windows ZIP for your architecture when one is available. Check **Settings → System → About → System type** to identify your architecture.
-2. To check the archive, run `Get-FileHash .\Token-Monitor-1.5.1-windows-x64.zip -Algorithm SHA256` in PowerShell and compare it with the accompanying checksum. Use the actual archive name if you downloaded a different architecture or version.
+2. To check the archive, run `Get-FileHash .\Token-Monitor-1.5.2-windows-x64.zip -Algorithm SHA256` in PowerShell and compare it with the accompanying checksum. Use the actual archive name if you downloaded a different architecture or version.
 3. Extract the entire ZIP to a folder you can keep, such as `%LOCALAPPDATA%\Programs\TokenMonitor`. Run `TokenMonitor.exe` from that folder. A self-contained release includes its .NET runtime.
 4. Click the tray icon to open the **Limits** and **Local tokens** panel. Use **Esc** to close it. Right-click the tray icon to open Settings, refresh, or quit.
 
@@ -27,7 +27,9 @@ After the build succeeds, run `TokenMonitor.exe` in that folder or use `& (Join-
 
 ## Set up your providers
 
-Use **Settings** from the tray menu. Enable the session readers you use or add a manual provider. For live account quotas, sign in to the native Windows Codex and Antigravity CLIs first. Antigravity needs `agy` version 1.1.11 or later.
+Open **Settings** from the tray menu and check the session readers you use. The monitor saves these selections and starts reading immediately. Providers such as Claude Code appear at the top of the main panel with today’s usage. Click a provider card for the last 12 hours or open **Local tokens** for the seven-day view. If Claude Code has no local records yet, start a session on this PC and send a prompt. Use **Save** to apply changes to manual providers.
+
+For live account quotas, sign in to the native Windows Codex and Antigravity CLIs first. Antigravity needs `agy` version 1.1.11 or later.
 
 The app searches your `PATH` and known native installation folders. If needed, set the user environment variable `CODEX_EXE` or `AGY_EXE` to the full path of the executable and restart Token Monitor. Native Windows logs are tracked under the Windows user profile by default. Sessions in a WSL distribution require pointing the reader at the corresponding local log folder using the documented overrides. Live quota checks use native Windows executables.
 

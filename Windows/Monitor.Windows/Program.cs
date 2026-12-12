@@ -49,16 +49,59 @@ internal static partial class Program
             [Provider.Codex] = new(new QuotaWindow(0.42, now.AddHours(2)), new QuotaWindow(0.86, now.AddDays(4)), now, QuotaState.Available),
             [Provider.Antigravity] = new(new QuotaWindow(0.91, now.AddHours(4)), new QuotaWindow(0.68, now.AddDays(5)), now, QuotaState.Available)
         };
+        var liveHistory = new Dictionary<Provider, List<QuotaPoint>>();
         using var dashboard = new DashboardForm(() => { }, () => { });
-        dashboard.Present(preferences, snapshot, quotas, new Dictionary<Provider, List<QuotaPoint>>(), false, false);
+        dashboard.Present(preferences, snapshot, quotas, liveHistory, false, false);
         dashboard.Show();
         CaptureDashboard(dashboard, Path.ChangeExtension(image, "limits.png"));
         dashboard.SwitchTab(true);
         dashboard.ExpandForPreview(Provider.Codex);
         CaptureDashboard(dashboard, image);
-        using var settings = new SettingsForm(preferences);
-        settings.CreateControl();
-        if (!settings.Result.Enabled.SetEquals(preferences.Enabled)) throw new InvalidOperationException("Settings did not preserve the selected providers.");
+        var fixture = Path.Combine(Path.GetTempPath(), "token-monitor-activation-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixture);
+        try
+        {
+            var store = new PreferencesStore(Path.Combine(fixture, "settings.json"));
+            store.Save(preferences);
+            using var settings = new SettingsForm(preferences, (provider, enabled) =>
+            {
+                var next = store.Load();
+                if (enabled) next.Enabled.Add(provider);
+                else next.Enabled.Remove(provider);
+                store.Save(next);
+                dashboard.Present(next, snapshot, quotas, liveHistory, true, false);
+                if (enabled) dashboard.ShowOnHome(provider);
+                return true;
+            });
+            settings.CreateControl();
+            if (!settings.Result.Enabled.SetEquals(preferences.Enabled))
+                throw new InvalidOperationException("Settings did not preserve the selected providers.");
+            if (dashboard.Controls.Find("provider-Claude", true).Length != 0)
+                throw new InvalidOperationException("The dashboard showed a disabled provider.");
+
+            var sources = (CheckedListBox)settings.Controls.Find("local-providers", true).Single();
+            var claude = sources.Items.IndexOf(Provider.Claude.Name());
+            sources.SetItemChecked(claude, true);
+            var enabled = store.Load();
+            if (!enabled.Enabled.Contains(Provider.Claude) || dashboard.Controls.Find("provider-Claude", true).Length != 1)
+                throw new InvalidOperationException("Enabling Claude did not immediately show its card on the main panel.");
+
+            var projects = Directory.CreateDirectory(Path.Combine(fixture, "claude", "projects"));
+            File.WriteAllText(Path.Combine(projects.FullName, "session.jsonl"), $$"""
+                {"type":"assistant","timestamp":"{{now:O}}","message":{"id":"example","usage":{"input_tokens":32,"output_tokens":10}}}
+                """);
+            var paths = new ProviderPaths(fixture, fixture, projects.Parent!.FullName, fixture, fixture, fixture, Path.Combine(fixture, "unused.db"));
+            var claudeSnapshot = new UsageReader(paths).Read(new Preferences([Provider.Claude], []), now);
+            dashboard.Present(enabled, claudeSnapshot, quotas, liveHistory, false, false);
+            var card = dashboard.Controls.Find("provider-Claude", true).Single();
+            if (card.Controls.Find("token-total", true).Single().Text != 42.ToString("N0"))
+                throw new InvalidOperationException("The main panel did not show the tokens read from the Claude session.");
+
+            sources.SetItemChecked(claude, false);
+            if (store.Load().Enabled.Contains(Provider.Claude) || dashboard.Controls.Find("provider-Claude", true).Length != 0)
+                throw new InvalidOperationException("Disabling Claude did not remove its card from the main panel.");
+        }
+        finally { Directory.Delete(fixture, recursive: true); }
     }
 
     private static void CaptureDashboard(DashboardForm form, string image)
@@ -131,6 +174,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Dictionary<Provider, QuotaReport> quotas = [];
     private readonly Dictionary<Provider, List<QuotaPoint>> history = [];
     private readonly Dictionary<Provider, DateTimeOffset> quotaAttempts = [];
+    private readonly HashSet<Provider> quotasInFlight = [];
     private bool refreshing;
     private bool refreshAgain;
     private bool failed;
@@ -184,23 +228,9 @@ internal sealed class TrayContext : ApplicationContext
         settingsOpen = true;
         try
         {
-            using var settings = new SettingsForm(preferences) { Icon = icon };
+            using var settings = new SettingsForm(preferences, SetProviderEnabled) { Icon = icon };
             if (settings.ShowDialog() != DialogResult.OK) return;
-            try { store.Save(settings.Result); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                MessageBox.Show(Tr("Could not save settings."), Tr("Token Monitor"));
-                return;
-            }
-            preferences = settings.Result;
-            revision++;
-            foreach (var provider in Enum.GetValues<Provider>().Where(provider => !preferences.Enabled.Contains(provider)))
-            {
-                quotas.Remove(provider);
-                history.Remove(provider);
-                quotaAttempts.Remove(provider);
-            }
-            _ = RefreshAsync(force: true);
+            SavePreferences(settings.Result);
         }
         finally
         {
@@ -209,9 +239,40 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
+    private bool SetProviderEnabled(Provider provider, bool enabled)
+    {
+        var next = preferences.Copy();
+        var changed = enabled ? next.Enabled.Add(provider) : next.Enabled.Remove(provider);
+        return !changed || SavePreferences(next, enabled ? provider : null);
+    }
+
+    private bool SavePreferences(Preferences next, Provider? recentlyEnabled = null)
+    {
+        try { store.Save(next); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(Tr("Could not save settings."), Tr("Token Monitor"));
+            return false;
+        }
+        preferences = next;
+        revision++;
+        foreach (var provider in Enum.GetValues<Provider>().Where(provider => !next.Enabled.Contains(provider)))
+        {
+            quotas.Remove(provider);
+            history.Remove(provider);
+            quotaAttempts.Remove(provider);
+        }
+        Present();
+        if (recentlyEnabled is { } providerToShow) panel.ShowOnHome(providerToShow);
+        if (refreshing) refreshAgain = true;
+        else _ = RefreshAsync(force: false);
+        return true;
+    }
+
     private async Task RefreshAsync(bool force)
     {
         if (lifetime.IsCancellationRequested) return;
+        _ = RefreshQuotasAsync(force, lifetime.Token);
         if (refreshing)
         {
             refreshAgain |= force;
@@ -227,22 +288,8 @@ internal sealed class TrayContext : ApplicationContext
         Present();
         try
         {
-            var quotasToCheck = options.Enabled.Where(provider => provider.HasQuota() &&
-                (force || !quotaAttempts.TryGetValue(provider, out var last) || now - last >= TimeSpan.FromMinutes(2))).ToArray();
-            foreach (var provider in quotasToCheck) quotaAttempts[provider] = now;
-            var reports = Task.WhenAll(quotasToCheck.Select(async provider =>
-                (Provider: provider, Report: await QuotaClient.ReadAsync(provider, token).ConfigureAwait(false))));
-            var read = Task.Run(() => reader.Read(options, now), token);
-            await Task.WhenAll(reports, read);
-            if (token.IsCancellationRequested || current != revision) return;
-            snapshot = await read;
-            foreach (var (provider, report) in await reports)
-            {
-                quotas[provider] = report;
-                if (!history.TryGetValue(provider, out var points)) history[provider] = points = [];
-                points.RemoveAll(point => point.ObservedAt < report.CheckedAt.AddHours(-Usage.Hours));
-                points.AddRange(report.Points());
-            }
+            var local = await Task.Run(() => reader.Read(options, now), token);
+            if (!token.IsCancellationRequested && current == revision) snapshot = local;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -260,6 +307,41 @@ internal sealed class TrayContext : ApplicationContext
                     refreshAgain = false;
                     _ = RefreshAsync(force: true);
                 }
+            }
+        }
+    }
+
+    private Task RefreshQuotasAsync(bool force, CancellationToken token)
+    {
+        var now = DateTimeOffset.Now;
+        return Task.WhenAll(preferences.Enabled.Where(provider => provider.HasQuota() &&
+            !quotasInFlight.Contains(provider) &&
+            (force || !quotaAttempts.TryGetValue(provider, out var last) || now - last >= TimeSpan.FromMinutes(2)))
+            .ToArray().Select(ReadQuotaAsync));
+
+        async Task ReadQuotaAsync(Provider provider)
+        {
+            quotasInFlight.Add(provider);
+            quotaAttempts[provider] = now;
+            try
+            {
+                var report = await QuotaClient.ReadAsync(provider, token);
+                if (token.IsCancellationRequested || !preferences.Enabled.Contains(provider)) return;
+                quotas[provider] = report;
+                if (!history.TryGetValue(provider, out var points)) history[provider] = points = [];
+                points.RemoveAll(point => point.ObservedAt < report.CheckedAt.AddHours(-Usage.Hours));
+                points.AddRange(report.Points());
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (ArgumentException)
+            {
+                if (preferences.Enabled.Contains(provider))
+                    quotas[provider] = new(null, null, now, QuotaState.Unavailable);
+            }
+            finally
+            {
+                quotasInFlight.Remove(provider);
+                if (!token.IsCancellationRequested) Present();
             }
         }
     }
