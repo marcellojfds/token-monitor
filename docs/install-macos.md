@@ -29,6 +29,23 @@ For live quotas, install and sign in to the native Codex CLI or the Antigravity 
 
 To start with your Mac, open the icon menu and choose **Launch at Login**. macOS may ask you to enable it in **System Settings → General → Login Items & Extensions**.
 
+
+## Claude Code account quotas
+
+Enable **Claude Code** in **Settings** and choose **Connect Claude Code quotas**. Start a new native Claude Code session and send a message. Open Token Monitor to see the remaining percentage and next reset for **5 hours** and **Week**, in both **Limits** and **Local tokens**.
+
+These readings come from the [Claude Code status line](https://code.claude.com/docs/en/statusline) after a response on a supported Claude subscription. A window can be unavailable on some plans, before the first response, or after it expires. The monitor shows the time of the last reading and never estimates account quota from local token totals.
+
+The setup adds a status line to your Claude Code user settings when there is none. If you use a custom status line, feed the same stdin JSON to your status script and to the monitor's capture command. Preserve the output of your existing script. The monitor writes only the two validated quota windows to `~/.claude/token-monitor-quota.json` on macOS. Both the capture and the monitor respect the `CLAUDE_CONFIG_DIR` environment variable.
+
+For an existing shell script, capture the status payload once and pass it to both commands. Adjust the app path to match where you installed it.
+
+```sh
+payload=$(cat)
+printf '%s' "$payload" | "$HOME/Applications/Monitor de Tokens.app/Contents/MacOS/MonitorDeTokens" --claude-statusline >/dev/null
+printf '%s' "$payload" | "$HOME/.claude/statusline-original.sh"
+```
+
 ## Update or remove
 
 Quit the app from its menu. In your clone, run `git pull --ff-only` and repeat the build command to update the installed copy. To remove it, turn off **Launch at Login**, quit, and move the app bundle to the Trash.

@@ -219,8 +219,7 @@ final class UsageReader: @unchecked Sendable {
         codexHome = env["CODEX_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? home.appendingPathComponent(".codex", isDirectory: true)
         self.antigravityStorage = antigravityStorage ?? home.appendingPathComponent(".gemini")
-        self.claudeHome = claudeHome ?? env["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) }
-            ?? home.appendingPathComponent(".claude")
+        self.claudeHome = claudeHome ?? ClaudeQuota.home
         self.kimiHome = kimiHome ?? env["KIMI_CODE_HOME"].map { URL(fileURLWithPath: $0) }
             ?? home.appendingPathComponent(".kimi-code")
         func location(_ variable: String, fallback: URL) -> URL {

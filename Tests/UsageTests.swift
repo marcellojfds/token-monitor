@@ -126,7 +126,41 @@ struct UsageTests {
         let missing = root.appendingPathComponent("not-created.db")
         let empty = UsageReader(openCodeDatabase: missing).snapshot(preferences: ProviderPreferences(enabled: [.openCode]))
         try expect(empty.openCode?.week.total == 0 && !FileManager.default.fileExists(atPath: missing.path), "An absent database must stay absent")
-        print("Usage tests passed")
+        try checkClaudeQuota(home: root.appendingPathComponent("claude-config"), now: now)
+        print("Usage and Claude quota tests passed")
+    }
+
+    private static func checkClaudeQuota(home: URL, now: Date) throws {
+        let reset = Int(now.timeIntervalSince1970) + 3600
+        let payload = Data("""
+            {
+              "session_id": "private-session",
+              "rate_limits": {
+                "five_hour": {"used_percentage": 32, "resets_at": \(reset)},
+                "seven_day": {"used_percentage": 68, "resets_at": \(reset + 86_400)}
+              }
+            }
+            """.utf8)
+        let connected = try ClaudeQuota.connect(executable: "/Test User's App/MonitorDeTokens", in: home)
+        try expect(connected, "A clean profile must accept the Claude integration")
+        let settings = home.appendingPathComponent("settings.json")
+        let inserted = try String(contentsOf: settings, encoding: .utf8)
+        try expect(inserted.contains("--claude-statusline"), "The installed status command must invoke the capture")
+        let captured = try ClaudeQuota.capture(payload, to: home, now: now)
+        try expect(captured?.contains("5h") == true, "Claude's status line should report the available quota")
+        let report = try ClaudeQuota.read(from: home, now: now)
+        try expect(abs((report.fiveHours?.remaining ?? 0) - 0.68) < 0.0001 &&
+                   abs((report.weekly?.remaining ?? 0) - 0.32) < 0.0001, "Local quotas must display percent remaining")
+        let expired = try ClaudeQuota.read(from: home, now: now.addingTimeInterval(3601))
+        try expect(expired.fiveHours == nil && expired.weekly != nil, "The windows must expire independently")
+        let withoutQuotas = try ClaudeQuota.capture(Data(#"{"session_id":"first-render"}"#.utf8), to: home, now: now)
+        let saved = try String(contentsOf: home.appendingPathComponent("token-monitor-quota.json"), encoding: .utf8)
+        try expect(withoutQuotas == nil && !saved.contains("session_id"), "Only quota fields are stored, and empty updates preserve valid data")
+        let custom = Data(#"{"statusLine":{"type":"command","command":"custom-status"},"theme":"dark"}"#.utf8)
+        try custom.write(to: settings)
+        let replaced = try ClaudeQuota.connect(executable: "/Test/MonitorDeTokens", in: home)
+        let preserved = try Data(contentsOf: settings)
+        try expect(!replaced && preserved == custom, "An existing status line must be preserved")
     }
 
     private static func database(at url: URL, sql: String, check: () throws -> Void) throws {

@@ -51,7 +51,7 @@ final class DashboardModel: ObservableObject {
             if recentlyEnabled == source { recentlyEnabled = nil }
         }
         preferencesChanged()
-        if enabled, source == .codex || source == .antigravity { refreshQuotas(force: true) }
+        if enabled, QuotaProvider(rawValue: source.rawValue) != nil { refreshQuotas(force: true) }
     }
 
     func addManual(named name: String) -> Bool {
@@ -78,14 +78,14 @@ final class DashboardModel: ObservableObject {
     }
 
     private func isEnabled(_ provider: QuotaProvider) -> Bool {
-        preferences.enabled.contains(provider == .codex ? .codex : .antigravity)
+        preferences.enabled.contains { $0.rawValue == provider.rawValue }
     }
 
     func refreshQuotas(force: Bool = false) {
         for provider in QuotaProvider.allCases where isEnabled(provider) {
             var status = quotas[provider] ?? QuotaStatus()
             let now = Date()
-            guard !status.checking, force || status.lastAttempt.map({ now.timeIntervalSince($0) >= 120 }) != false
+            guard !status.checking, force || status.lastAttempt.map({ now.timeIntervalSince($0) >= (provider == .claude ? 10 : 120) }) != false
                 else { continue }
             status.lastAttempt = now
             status.checking = true
@@ -105,16 +105,18 @@ final class DashboardModel: ObservableObject {
         case .success(let report):
             status.report = report
             status.error = nil
-            let start = ProviderUsage.recentStart(endingAt: report.updated)
+            let start = ProviderUsage.recentStart(endingAt: .now)
             status.history.removeAll { $0.observedAt < start }
             for interval in QuotaInterval.allCases {
                 if let window = interval == .fiveHours ? report.fiveHours : report.weekly {
-                    status.history.append(QuotaReading(interval: interval, observedAt: report.updated,
-                                                       used: 1 - window.remaining, resetsAt: window.resetsAt))
+                    let reading = QuotaReading(interval: interval, observedAt: report.updated,
+                                               used: 1 - window.remaining, resetsAt: window.resetsAt)
+                    if !status.history.contains(reading), report.updated >= start { status.history.append(reading) }
                 }
             }
         case .failure(let error):
             status.error = error
+            if provider == .claude { status.report = nil }
         }
         quotas[provider] = status
     }
@@ -240,7 +242,7 @@ struct Dashboard: View {
                       tint: geminiColor, provider: .antigravity, status: model.quotas[.antigravity])
         }
         if !showsHomeUsage && model.preferences.enabled.isDisjoint(with: ProviderPreferences.defaultSources) {
-            Text(l10n("Cotas automáticas disponíveis para Codex e AGY."))
+            Text(l10n("Ative um provedor em Ajustes para ver o consumo."))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
@@ -258,7 +260,7 @@ struct Dashboard: View {
                     ForEach(localTokens ? LocalSource.allCases.filter { model.preferences.enabled.contains($0) } : localOnlySources) { source in
                         localCard(.source(source), name: source.name, icon: source.icon,
                                   tint: color(for: source), usage: model.snapshot?.usage(for: source),
-                                  quotaProvider: source == .codex ? .codex : source == .antigravity ? .antigravity : nil)
+                                  quotaProvider: QuotaProvider(rawValue: source.rawValue))
                     }
                     ForEach(model.preferences.manual) { source in
                         localCard(.manual(source.id), name: source.name, icon: "pencil",
@@ -297,7 +299,7 @@ struct Dashboard: View {
         return VStack(alignment: .leading, spacing: 5) {
             ProviderCard(name: name, icon: icon, tint: tint, usage: usage, showWeek: localTokens && showWeek,
                          expanded: expanded, manual: manual,
-                         isClaude: provider == .source(.claude)) {
+                         isClaude: provider == .source(.claude), claudeQuota: model.quotas[.claude]) {
                 expandedProvider = expanded ? nil : provider
             }
             if expanded {
@@ -347,13 +349,7 @@ private struct QuotaCard: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                window(QuotaInterval.fiveHours.label, status?.report?.fiveHours)
-                window(QuotaInterval.week.label, status?.report?.weekly)
-            }
-
-            Text(footer).font(.system(size: 10)).foregroundStyle(.secondary)
-                .lineLimit(1).help(footer)
+            QuotaSummary(tint: tint, provider: provider, status: status)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
@@ -365,8 +361,28 @@ private struct QuotaCard: View {
         }
     }
 
+}
+
+private struct QuotaSummary: View {
+    let tint: Color
+    let provider: QuotaProvider
+    let status: QuotaStatus?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                window(QuotaInterval.fiveHours.label, status?.report?.fiveHours)
+                window(QuotaInterval.week.label, status?.report?.weekly)
+            }
+
+            Text(footer).font(.system(size: 10)).foregroundStyle(.secondary)
+                .lineLimit(provider == .claude ? 2 : 1).help(footer)
+        }
+    }
+
     private var footer: String {
         if let report = status?.report {
+            if provider == .claude { return l10n("Leitura do Claude Code às %@", shortTime(report.updated)) }
             return l10n(status?.error == nil ? "Consultado às %@" : "Falha na atualização · leitura às %@",
                         shortTime(report.updated))
         }
@@ -414,6 +430,7 @@ private struct ProviderCard: View {
     let expanded: Bool
     let manual: Bool
     let isClaude: Bool
+    let claudeQuota: QuotaStatus?
     let onToggle: () -> Void
 
     private var counts: Tokens? {
@@ -482,6 +499,11 @@ private struct ProviderCard: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .frame(height: 27, alignment: .center)
+            }
+            if isClaude {
+                Divider()
+                Text(l10n("Cota restante")).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                QuotaSummary(tint: tint, provider: .claude, status: claudeQuota)
             }
         }
         .padding(.horizontal, 11)

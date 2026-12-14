@@ -19,7 +19,7 @@ public static class Providers
         _ => provider.ToString()
     };
 
-    public static bool HasQuota(this Provider provider) => provider is Provider.Codex or Provider.Antigravity;
+    public static bool HasQuota(this Provider provider) => provider is Provider.Codex or Provider.Antigravity or Provider.Claude;
 }
 
 public readonly record struct Tokens(long Input, long Cached, long Output, long Total)

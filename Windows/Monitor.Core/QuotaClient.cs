@@ -11,6 +11,7 @@ public static class QuotaClient
     public static async Task<QuotaReport> ReadAsync(Provider provider, CancellationToken cancellationToken = default)
     {
         QuotaReport State(QuotaState state) => new(null, null, DateTimeOffset.Now, state);
+        if (provider == Provider.Claude) return ClaudeQuota.Read(ProviderPaths.ClaudeHome, DateTimeOffset.Now);
         if (!provider.HasQuota()) return State(QuotaState.Unavailable);
         var executable = FindExecutable(provider);
         if (executable is null) return State(QuotaState.MissingCli);

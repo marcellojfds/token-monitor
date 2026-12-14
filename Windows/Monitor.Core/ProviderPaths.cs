@@ -23,11 +23,14 @@ public sealed record ProviderPaths(string Codex, string Gemini, string Claude, s
         }
 
         return new(Location("CODEX_HOME", Path.Combine(home, ".codex")), Path.Combine(home, ".gemini"),
-                   Location("CLAUDE_CONFIG_DIR", Path.Combine(home, ".claude")),
+                   ClaudeHome,
                    Location("KIMI_CODE_HOME", Path.Combine(home, ".kimi-code")),
                    Location("GROK_HOME", Path.Combine(home, ".grok")),
                    Location("QWEN_HOME", Path.Combine(home, ".qwen")), database);
     }
+
+    public static string ClaudeHome => Location("CLAUDE_CONFIG_DIR",
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"));
 
     private static string Location(string variable, string fallback) =>
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } path ? Path.GetFullPath(path) : fallback;

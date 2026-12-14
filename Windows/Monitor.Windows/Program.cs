@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -12,6 +13,16 @@ internal static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--claude-statusline"])
+        {
+            try
+            {
+                var status = ClaudeQuota.Capture(Console.In.ReadToEnd(), ProviderPaths.ClaudeHome, DateTimeOffset.Now);
+                if (status is not null) Console.WriteLine(status);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { }
+            return;
+        }
         ApplicationConfiguration.Initialize();
         if (args is ["--smoke-test", var image])
         {
@@ -102,11 +113,74 @@ internal static partial class Program
             if (card.Controls.Find("token-total", true).Single().Text != 42.ToString("N0"))
                 throw new InvalidOperationException("The main panel did not show the tokens read from the Claude session.");
 
+            quotas[Provider.Claude] = ExerciseClaudeStatusCommand(Path.Combine(fixture, "claude"), now);
+            foreach (var local in new[] { false, true })
+            {
+                dashboard.SwitchTab(local);
+                dashboard.Present(enabled, claudeSnapshot, quotas, liveHistory, false, false);
+                var windows = dashboard.Controls.Find("provider-Claude", true).Single()
+                    .Controls.Find("quota-windows", true).Single();
+                var percentages = windows.Controls.Cast<Control>()
+                    .SelectMany(column => column.Controls.OfType<Label>()).Select(label => label.Text).ToArray();
+                if (!percentages.Contains("68%") || !percentages.Contains("32%"))
+                    throw new InvalidOperationException("Both tabs must show the two Claude quotas.");
+            }
+
             sources.SetItemChecked(claude, false);
             if (store.Load().Enabled.Contains(Provider.Claude) || dashboard.Controls.Find("provider-Claude", true).Length != 0)
                 throw new InvalidOperationException("Disabling Claude did not remove its card from the main panel.");
         }
         finally { Directory.Delete(fixture, recursive: true); }
+    }
+
+    private static QuotaReport ExerciseClaudeStatusCommand(string home, DateTimeOffset now)
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Missing application path.");
+        if (!ClaudeQuota.Connect(home, executable))
+            throw new InvalidOperationException("The setup did not install a status line for a clean profile.");
+
+        var settings = Path.Combine(home, "settings.json");
+        using var json = JsonDocument.Parse(File.ReadAllText(settings));
+        var command = json.RootElement.GetProperty("statusLine").GetProperty("command").GetString()!.Split(' ');
+        var start = new ProcessStartInfo(command[0])
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        start.Environment["CLAUDE_CONFIG_DIR"] = home;
+        foreach (var argument in command.Skip(1)) start.ArgumentList.Add(argument);
+        using var child = Process.Start(start) ?? throw new InvalidOperationException("The Claude status command did not launch.");
+        var stdout = child.StandardOutput.ReadToEndAsync();
+        var stderr = child.StandardError.ReadToEndAsync();
+        child.StandardInput.Write(JsonSerializer.Serialize(new
+        {
+            session_id = "private-session",
+            rate_limits = new
+            {
+                five_hour = new { used_percentage = 32, resets_at = now.AddHours(1).ToUnixTimeSeconds() },
+                seven_day = new { used_percentage = 68, resets_at = now.AddDays(2).ToUnixTimeSeconds() }
+            }
+        }));
+        child.StandardInput.Close();
+        if (!child.WaitForExit(12000))
+        {
+            child.Kill(entireProcessTree: true);
+            throw new InvalidOperationException("The Claude status command timed out.");
+        }
+        if (child.ExitCode != 0 || !stdout.GetAwaiter().GetResult().Contains("5h", StringComparison.Ordinal))
+            throw new InvalidOperationException("The Claude status command did not write quota output. " + stderr.GetAwaiter().GetResult());
+
+        var usage = ClaudeQuota.Read(home, now);
+        var expired = ClaudeQuota.Read(home, now.AddHours(2));
+        if (usage.State != QuotaState.Available || expired.FiveHours is not null || expired.Week is null ||
+            File.ReadAllText(Path.Combine(home, "token-monitor-quota.json")).Contains("private-session", StringComparison.Ordinal))
+            throw new InvalidOperationException("The quota cache must preserve valid windows only and exclude session data.");
+
+        const string custom = """{"statusLine":{"type":"command","command":"existing"},"theme":"dark"}""";
+        File.WriteAllText(settings, custom);
+        if (ClaudeQuota.Connect(home, executable) || File.ReadAllText(settings) != custom)
+            throw new InvalidOperationException("The setup must preserve an existing Claude status line.");
+        return usage;
     }
 
     private static void CaptureDashboard(DashboardForm form, string image)
@@ -321,7 +395,7 @@ internal sealed class TrayContext : ApplicationContext
         var now = DateTimeOffset.Now;
         return Task.WhenAll(preferences.Enabled.Where(provider => provider.HasQuota() &&
             !quotasInFlight.Contains(provider) &&
-            (force || !quotaAttempts.TryGetValue(provider, out var last) || now - last >= TimeSpan.FromMinutes(2)))
+            (force || !quotaAttempts.TryGetValue(provider, out var last) || now - last >= (provider == Provider.Claude ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(2))))
             .ToArray().Select(ReadQuotaAsync));
 
         async Task ReadQuotaAsync(Provider provider)
@@ -334,8 +408,8 @@ internal sealed class TrayContext : ApplicationContext
                 if (token.IsCancellationRequested || !preferences.Enabled.Contains(provider)) return;
                 quotas[provider] = report;
                 if (!history.TryGetValue(provider, out var points)) history[provider] = points = [];
-                points.RemoveAll(point => point.ObservedAt < report.CheckedAt.AddHours(-Usage.Hours));
-                points.AddRange(report.Points());
+                points.RemoveAll(point => point.ObservedAt < now.AddHours(-Usage.Hours));
+                points.AddRange(report.Points().Where(point => !points.Contains(point)).ToArray());
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (ArgumentException)

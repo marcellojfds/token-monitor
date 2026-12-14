@@ -6,6 +6,7 @@ struct SettingsView: View {
 
     @State private var name = ""
     @State private var duplicate = false
+    @State private var claudeFeedback: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,6 +21,12 @@ struct SettingsView: View {
                         }
                     }
                     Text(l10n("Lê os registros de sessão neste Mac.")).foregroundStyle(.secondary)
+                    if model.preferences.enabled.contains(.claude) {
+                        Button(l10n("Conectar cotas do Claude Code"), action: connectClaude)
+                        if let claudeFeedback { Text(claudeFeedback).foregroundStyle(.secondary) }
+                        Link(l10n("Guia das cotas do Claude Code"),
+                             destination: URL(string: "https://github.com/marcellojfds/token-monitor/blob/main/docs/install-macos.md#claude-code-account-quotas")!)
+                    }
                 }
 
                 Section(l10n("Provedores manuais")) {
@@ -46,6 +53,19 @@ struct SettingsView: View {
             .padding(12)
         }
         .frame(width: 450, height: 510)
+    }
+
+    private func connectClaude() {
+        guard let executable = Bundle.main.executablePath else { return }
+        do {
+            let connected = try ClaudeQuota.connect(executable: executable)
+            claudeFeedback = l10n(connected
+                ? "Abra uma nova sessão no Claude Code e envie uma mensagem."
+                : "O Claude Code já tem uma barra de status. Consulte o guia para conectá-la.")
+            if connected { model.refreshQuotas(force: true) }
+        } catch {
+            claudeFeedback = l10n("Não foi possível configurar as cotas do Claude Code.")
+        }
     }
 
     private func add(_ value: String) {

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using TokenMonitor.Core;
 using static TokenMonitor.Windows.UiText;
 
@@ -35,10 +37,11 @@ internal sealed class SettingsForm : Form
                 e.NewValue = e.CurrentValue;
         };
         LoadManualList();
-        var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 8, Dock = DockStyle.Fill, Padding = new(12) };
+        var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 9, Dock = DockStyle.Fill, Padding = new(12) };
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 49));
+        layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 51));
@@ -48,15 +51,16 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(new Label { Text = Tr("Local providers"), AutoSize = true }, 0, 0);
         layout.Controls.Add(sources, 0, 1);
         layout.Controls.Add(new Label { Text = Tr("Local providers update immediately."), AutoSize = true }, 0, 2);
-        layout.Controls.Add(new Label { Text = Tr("Manual providers"), AutoSize = true }, 0, 3);
-        layout.Controls.Add(manualList, 0, 4);
+        layout.Controls.Add(Row(Action("Connect Claude Code quotas", ConnectClaude), Action("Quota setup guide", OpenClaudeGuide)), 0, 3);
+        layout.Controls.Add(new Label { Text = Tr("Manual providers"), AutoSize = true }, 0, 4);
+        layout.Controls.Add(manualList, 0, 5);
         var edits = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         var addRow = Row(name, Action("Add", Add), Action("Remove", Remove));
         var recordRow = Row(count, Action("Record", Record));
         edits.Controls.Add(addRow);
         edits.Controls.Add(recordRow);
-        layout.Controls.Add(edits, 0, 5);
-        layout.Controls.Add(feedback, 0, 6);
+        layout.Controls.Add(edits, 0, 6);
+        layout.Controls.Add(feedback, 0, 7);
 
         var cancel = new Button { Text = Tr("Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
         var save = new Button { Text = Tr("Save"), AutoSize = true, DialogResult = DialogResult.OK };
@@ -64,9 +68,29 @@ internal sealed class SettingsForm : Form
         footer.FlowDirection = FlowDirection.RightToLeft;
         footer.Dock = DockStyle.Fill;
         CancelButton = cancel;
-        layout.Controls.Add(footer, 0, 7);
+        layout.Controls.Add(footer, 0, 8);
         Controls.Add(layout);
     }
+
+    private void ConnectClaude()
+    {
+        if (Environment.ProcessPath is not { } executable) return;
+        try
+        {
+            var connected = ClaudeQuota.Connect(ProviderPaths.ClaudeHome, executable);
+            if (connected) sources.SetItemChecked(Array.IndexOf(providers, Provider.Claude), true);
+            MessageBox.Show(this, Tr(connected
+                ? "Start a new Claude Code session and send a message."
+                : "Claude Code already has a status line. See the setup guide to connect it."), Tr("Connect Claude Code quotas"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            MessageBox.Show(this, Tr("Could not configure Claude Code quotas."), Tr("Connect Claude Code quotas"));
+        }
+    }
+
+    private static void OpenClaudeGuide() => Process.Start(new ProcessStartInfo(
+        "https://github.com/marcellojfds/token-monitor/blob/main/docs/install-windows.md#claude-code-account-quotas") { UseShellExecute = true });
 
     private void Add()
     {

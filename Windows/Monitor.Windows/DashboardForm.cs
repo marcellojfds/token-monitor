@@ -216,7 +216,7 @@ internal sealed class DashboardForm : Form
 
     private void Render()
     {
-        var homeSources = preferences.Enabled.Where(provider => !provider.HasQuota())
+        var homeSources = preferences.Enabled.Where(provider => !provider.HasQuota() || provider == Provider.Claude)
             .OrderBy(provider => provider != recentlyEnabled).ThenBy(provider => provider).ToArray();
         var showsHomeUsage = homeSources.Length > 0 || preferences.Manual.Count > 0;
         subtitle.Text = Tr(showingLocal ? "Local sessions on this PC" :
@@ -271,11 +271,11 @@ internal sealed class DashboardForm : Form
 
     private void RenderLimits(bool showsHomeUsage)
     {
-        var shown = preferences.Enabled.Where(provider => provider.HasQuota()).Order().ToArray();
+        var shown = preferences.Enabled.Where(provider => provider.HasQuota() && provider != Provider.Claude).Order().ToArray();
         if (shown.Length == 0)
         {
             if (!showsHomeUsage)
-                Cards.Controls.Add(Label(Tr("Enable Codex or Antigravity in Settings to view account quotas."), 8, false, Muted));
+                Cards.Controls.Add(Label(Tr("Enable providers in Settings to view local usage."), 8, false, Muted));
             return;
         }
 
@@ -284,18 +284,26 @@ internal sealed class DashboardForm : Form
             var tint = Tint(provider);
             var card = Card(tint);
             Row(card, ProviderTitle(provider.Name(), Symbol(provider), tint));
-            quotas.TryGetValue(provider, out var report);
-            var columns = Columns(SizeType.Percent, 50, SizeType.Percent, 50);
-            columns.Margin = new Padding(0, 4, 0, 2);
-            columns.Controls.Add(QuotaColumn("5 hours", report?.FiveHours, tint), 0, 0);
-            columns.Controls.Add(QuotaColumn("Week", report?.Week, tint), 1, 0);
-            Row(card, columns);
-            if (report?.State == QuotaState.Available)
-                Row(card, Label(F("Checked {0}", report.CheckedAt.ToLocalTime().ToString("t")), 7.8f, false, Muted));
-            else Row(card, Label(report is null && busy ? Tr("Checking…")
-                : QuotaStatus(report?.State ?? QuotaState.Unavailable), 8, false, Muted));
+            AddQuotaRows(card, provider, tint);
             Cards.Controls.Add(card);
         }
+    }
+
+    private void AddQuotaRows(TableLayoutPanel card, Provider provider, Color tint)
+    {
+        quotas.TryGetValue(provider, out var report);
+        var columns = Columns(SizeType.Percent, 50, SizeType.Percent, 50);
+        columns.Name = "quota-windows";
+        columns.Margin = new Padding(0, 4, 0, 2);
+        columns.Controls.Add(QuotaColumn("5 hours", report?.FiveHours, tint), 0, 0);
+        columns.Controls.Add(QuotaColumn("Week", report?.Week, tint), 1, 0);
+        Row(card, columns);
+        var label = report?.State == QuotaState.Available
+            ? F(provider == Provider.Claude ? "Received from Claude Code at {0}" : "Checked {0}",
+                report.CheckedAt.ToLocalTime().ToString("t"))
+            : provider == Provider.Claude ? Tr("Connect quotas in Settings, then send a message in Claude Code.")
+            : report is null && busy ? Tr("Checking…") : QuotaStatus(report?.State ?? QuotaState.Unavailable);
+        Row(card, Label(label, 7.8f, false, Muted));
     }
 
     private static Control QuotaColumn(string title, QuotaWindow? window, Color tint)
@@ -382,6 +390,11 @@ internal sealed class DashboardForm : Form
             if (data.Unreadable > 0) Row(summary, Label(Tr("Some session files could not be read."), 7.5f, false, Muted));
         }
         else Row(summary, Label(Tr("Reading session history…"), 7.5f, false, Muted));
+        if (provider == Provider.Claude)
+        {
+            Row(summary, Label(Tr("Remaining quota"), 8, true, Muted, new Padding(0, 5, 0, 0)));
+            AddQuotaRows(summary, Provider.Claude, tint);
+        }
         MakeClickable(summary, title, Toggle);
         Row(group, summary);
 

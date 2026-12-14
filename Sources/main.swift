@@ -227,7 +227,10 @@ final class MenuBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 }
 
-if CommandLine.arguments.contains("--snapshot") {
+if CommandLine.arguments.contains("--claude-statusline") {
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    if let line = try? ClaudeQuota.capture(input) { print(line) }
+} else if CommandLine.arguments.contains("--snapshot") {
     let data = try JSONEncoder().encode(UsageReader().snapshot(preferences: ProviderPreferences.load()))
     FileHandle.standardOutput.write(data + Data([10]))
 } else if CommandLine.arguments.contains("--quotas") {

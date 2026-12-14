@@ -7,6 +7,6 @@ trap 'rm -rf "$stage"' EXIT
 
 sdk="$(xcrun --sdk "${SDKROOT:-macosx}" --show-sdk-path)"
 xcrun swiftc -sdk "$sdk" -module-cache-path "$stage/module-cache" \
-    "$root"/Sources/{AdditionalUsage,Localization,ProviderSettings,Usage}.swift \
+    "$root"/Sources/{AdditionalUsage,ClaudeQuota,Localization,ProviderSettings,Quota,Usage}.swift \
     "$root/Tests/UsageTests.swift" -o "$stage/usage-tests"
 "$stage/usage-tests"

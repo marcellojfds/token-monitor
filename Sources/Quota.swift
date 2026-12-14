@@ -4,8 +4,15 @@ import Darwin
 enum QuotaProvider: String, CaseIterable, Sendable {
     case codex
     case antigravity
+    case claude
 
-    var command: String { self == .codex ? "codex" : "agy" }
+    var command: String {
+        switch self {
+        case .codex: "codex"
+        case .antigravity: "agy"
+        case .claude: "claude"
+        }
+    }
 }
 
 struct QuotaWindow: Encodable, Sendable {
@@ -30,7 +37,8 @@ enum QuotaError: String, Error, Encodable {
     case missingCLI, unsupportedCLI, unavailable, timeout, invalidResponse
 
     func message(for provider: QuotaProvider) -> String {
-        switch self {
+        if provider == .claude { return l10n("Conecte as cotas em Ajustes e envie uma mensagem no Claude Code.") }
+        return switch self {
         case .missingCLI: l10n("Executável %@ indisponível", provider.command)
         case .unsupportedCLI: l10n("O AGY precisa da versão 1.1.11 ou mais recente")
         case .timeout: l10n("A consulta demorou mais que o esperado")
@@ -85,10 +93,11 @@ enum QuotaClient {
         let executable = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
             .map { "\($0)/\(provider.command)" }
             .first(where: FileManager.default.isExecutableFile(atPath:))
-        guard let executable else { throw QuotaError.missingCLI }
         switch provider {
-        case .codex: return try readCodex(executable)
-        case .antigravity: return try readAntigravity(executable)
+        case .codex, .antigravity:
+            guard let executable else { throw QuotaError.missingCLI }
+            return try provider == .codex ? readCodex(executable) : readAntigravity(executable)
+        case .claude: return try ClaudeQuota.read()
         }
     }
 

@@ -85,8 +85,16 @@
 "Já existe um provedor com esse nome." = "A provider with this name already exists.";
 "Informe um total inteiro de tokens maior que zero." = "Enter a positive whole number of tokens.";
 "Use Ajustes para ativar um provedor." = "Enable a provider in Settings.";
-"Cotas automáticas disponíveis para Codex e AGY." = "Automatic quotas are available for Codex and AGY.";
 "Sem lançamentos manuais no período" = "No manual entries in this period";
 "Sem tokens lançados no período." = "No tokens recorded in this period.";
 "Tokens manuais por hora" = "Manually recorded tokens per hour";
 "Abra o Monitor de Tokens pelo Finder em uma sessão gráfica do macOS." = "Open Token Monitor from Finder in a macOS desktop session.";
+"Ative um provedor em Ajustes para ver o consumo." = "Enable a provider in Settings to view its usage.";
+"Leitura do Claude Code às %@" = "Received from Claude Code at %@";
+"Conecte as cotas em Ajustes e envie uma mensagem no Claude Code." = "Connect quotas in Settings, then send a message in Claude Code.";
+"Conectar cotas do Claude Code" = "Connect Claude Code quotas";
+"Guia das cotas do Claude Code" = "Claude Code quota setup guide";
+"Abra uma nova sessão no Claude Code e envie uma mensagem." = "Start a new Claude Code session and send a message.";
+"O Claude Code já tem uma barra de status. Consulte o guia para conectá-la." = "Claude Code already has a status line. See the setup guide to connect it.";
+"Não foi possível configurar as cotas do Claude Code." = "Could not configure Claude Code quotas.";
+"Cota restante" = "Remaining quota";
