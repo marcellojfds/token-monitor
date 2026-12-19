@@ -34,14 +34,17 @@ internal static class UiText
         ["Remaining quota"] = "Cota restante",
         ["Connect Claude Code quotas"] = "Conectar cotas do Claude Code",
         ["Quota setup guide"] = "Guia de configuração",
-        ["Received from Claude Code at {0}"] = "Leitura do Claude Code às {0}",
-        ["Connect quotas in Settings, then send a message in Claude Code."] = "Conecte as cotas em Ajustes e envie uma mensagem no Claude Code.",
+        ["Last Claude Code reading: {0}"] = "Última leitura do Claude Code: {0}",
+        ["Open /usage in Claude Code for the first reading."] = "Abra /usage no Claude Code para obter a primeira leitura.",
+        ["Waiting for a new reading"] = "Aguardando nova leitura",
+        ["Previous reading"] = "Leitura anterior",
         ["Start a new Claude Code session and send a message."] = "Abra uma nova sessão no Claude Code e envie uma mensagem.",
         ["Claude Code already has a status line. See the setup guide to connect it."] = "O Claude Code já tem uma barra de status. Consulte o guia para conectá-la.",
         ["Could not configure Claude Code quotas."] = "Não foi possível configurar as cotas do Claude Code.",
         ["Enable providers in Settings to view local usage."] = "Ative provedores nos Ajustes para ver o consumo local.",
         ["Install the native CLI to read quotas."] = "Instale o CLI nativo para consultar cotas.",
         ["Antigravity CLI 1.1.11 or later is required."] = "O CLI do Antigravity precisa da versão 1.1.11 ou posterior.",
+        ["Update Claude Code or open /usage to read your quota."] = "Atualize o Claude Code ou abra /usage para obter a leitura.",
         ["The quota check timed out."] = "A consulta de cota demorou mais que o esperado.",
         ["Quota unavailable. Check your CLI session."] = "Cota indisponível. Confira a sessão do CLI.",
         ["Local providers"] = "Provedores locais", ["Manual providers"] = "Provedores manuais",
@@ -59,10 +62,12 @@ internal static class UiText
 
     public static string F(string text, object value) => string.Format(CultureInfo.CurrentCulture, Tr(text), value);
 
-    public static string QuotaStatus(QuotaState state) => Tr(state switch
+    public static string QuotaStatus(Provider provider, QuotaState state) => Tr(state switch
     {
         QuotaState.MissingCli => "Install the native CLI to read quotas.",
-        QuotaState.UnsupportedCli => "Antigravity CLI 1.1.11 or later is required.",
+        QuotaState.UnsupportedCli => provider == Provider.Claude
+            ? "Update Claude Code or open /usage to read your quota."
+            : "Antigravity CLI 1.1.11 or later is required.",
         QuotaState.TimedOut => "The quota check timed out.",
         _ => "Quota unavailable. Check your CLI session."
     });

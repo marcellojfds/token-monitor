@@ -25,16 +25,18 @@ Open [Releases](https://github.com/marcellojfds/token-monitor/releases) for avai
 
 Open the gear button and enable the providers you use. The monitor starts reading local sessions immediately. Providers such as Claude Code appear at the top of the main panel with today’s usage. Click a provider card for the last 12 hours or open **Local tokens** to see all enabled providers and the seven-day view. If Claude Code has no local records yet, start a session on this Mac and send a prompt.
 
-For live quotas, install and sign in to the native Codex CLI or the Antigravity CLI. Antigravity needs `agy` version 1.1.11 or later. The app looks for both executables in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, or `/opt/local/bin`.
+For live quotas, install and sign in to the native Codex CLI, the Antigravity CLI, or Claude Code. Antigravity needs `agy` version 1.1.11 or later. The app looks for executables in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, and `PATH`.
 
 To start with your Mac, open the icon menu and choose **Launch at Login**. macOS may ask you to enable it in **System Settings → General → Login Items & Extensions**.
 
 
 ## Claude Code account quotas
 
-Enable **Claude Code** in **Settings** and choose **Connect Claude Code quotas**. Start a new native Claude Code session and send a message. Open Token Monitor to see the remaining percentage and next reset for **5 hours** and **Week**, in both **Limits** and **Local tokens**.
+Enable **Claude Code** in **Settings**. Token Monitor queries live five-hour and weekly account quotas directly through the installed, signed-in `claude` CLI using its zero-token headless control protocol, so readings stay current even with the terminal closed.
 
-These readings come from the [Claude Code status line](https://code.claude.com/docs/en/statusline) after a response on a supported Claude subscription. A window can be unavailable on some plans, before the first response, or after it expires. The monitor shows the time of the last reading and never estimates account quota from local token totals.
+If the installed CLI is older or unavailable, Token Monitor automatically falls back to account quota readings saved locally by Claude Code (`~/.claude.json`) or its [status line](https://code.claude.com/docs/en/statusline) cache. You can optionally choose **Connect Claude Code quotas** to enable status line updates as well.
+
+Both **Limits** and **Local tokens** show the five-hour and weekly windows when your plan provides them. Fallback readings over an hour old or past their reset are labeled as previous readings.
 
 The setup adds a status line to your Claude Code user settings when there is none. If you use a custom status line, feed the same stdin JSON to your status script and to the monitor's capture command. Preserve the output of your existing script. The monitor writes only the two validated quota windows to `~/.claude/token-monitor-quota.json` on macOS. Both the capture and the monitor respect the `CLAUDE_CONFIG_DIR` environment variable.
 

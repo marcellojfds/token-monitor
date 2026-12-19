@@ -37,7 +37,11 @@ public readonly record struct Tokens(long Input, long Cached, long Output, long 
 }
 
 public enum QuotaInterval { FiveHours = 300, Week = 10080 }
-public record QuotaWindow(double Remaining, DateTimeOffset? ResetsAt);
+public record QuotaWindow(double Remaining, DateTimeOffset? ResetsAt, DateTimeOffset? ObservedAt = null)
+{
+    public bool IsHistorical(DateTimeOffset now) =>
+        ObservedAt is { } observed && (now - observed >= TimeSpan.FromHours(1) || ResetsAt <= now);
+}
 public record QuotaPoint(QuotaInterval Interval, DateTimeOffset ObservedAt, double Used, DateTimeOffset? ResetsAt);
 public enum QuotaState { Available, MissingCli, UnsupportedCli, Unavailable, TimedOut }
 public record QuotaReport(QuotaWindow? FiveHours, QuotaWindow? Week, DateTimeOffset CheckedAt, QuotaState State)
@@ -45,9 +49,9 @@ public record QuotaReport(QuotaWindow? FiveHours, QuotaWindow? Week, DateTimeOff
     public IEnumerable<QuotaPoint> Points()
     {
         if (FiveHours is { } shortWindow)
-            yield return new(QuotaInterval.FiveHours, CheckedAt, 1 - shortWindow.Remaining, shortWindow.ResetsAt);
+            yield return new(QuotaInterval.FiveHours, shortWindow.ObservedAt ?? CheckedAt, 1 - shortWindow.Remaining, shortWindow.ResetsAt);
         if (Week is { } longWindow)
-            yield return new(QuotaInterval.Week, CheckedAt, 1 - longWindow.Remaining, longWindow.ResetsAt);
+            yield return new(QuotaInterval.Week, longWindow.ObservedAt ?? CheckedAt, 1 - longWindow.Remaining, longWindow.ResetsAt);
     }
 }
 

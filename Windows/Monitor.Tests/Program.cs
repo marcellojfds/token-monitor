@@ -122,6 +122,79 @@ try
     Check(agyQuota.FiveHours?.Remaining == 0.91 && agyQuota.Week?.Remaining == 0.65, "AGY live limits");
     Check(!QuotaClient.SupportsAntigravityQuota("v1.1.10") && QuotaClient.SupportsAntigravityQuota("agy v1.1.11"),
           "old Antigravity CLIs must never receive a quota prompt");
+    var nativeFile = Path.Combine(root, "claude-state.json");
+    var fetched = now.AddHours(-2);
+    string NativeState(string activeAccount) => JsonSerializer.Serialize(new
+    {
+        oauthAccount = new { accountUuid = activeAccount },
+        cachedUsageUtilization = new
+        {
+            accountUuid = "fixture-account",
+            fetchedAtMs = fetched.ToUnixTimeMilliseconds(),
+            utilization = new
+            {
+                five_hour = new { utilization = 20, resets_at = now.AddHours(-1) },
+                seven_day = new { utilization = 45, resets_at = now.AddDays(1) }
+            }
+        }
+    });
+    File.WriteAllText(nativeFile, NativeState("fixture-account"));
+    var saved = ClaudeQuota.Read(paths.Claude, now, nativeFile);
+    Check(saved.CheckedAt == fetched && saved.FiveHours is { Remaining: 0.8 } shortWindow &&
+          shortWindow.IsHistorical(now) && saved.Week?.Remaining == 0.55,
+          "Claude quotas survive a closed terminal and expired windows are historical");
+
+    var latestStatus = JsonSerializer.Serialize(new
+    {
+        rate_limits = new { five_hour = new { used_percentage = 10, resets_at = now.AddHours(2).ToUnixTimeSeconds() } }
+    });
+    ClaudeQuota.Capture(latestStatus, paths.Claude, now);
+    File.SetLastWriteTimeUtc(Path.Combine(paths.Claude, "token-monitor-quota.json"), now.UtcDateTime);
+    var combined = ClaudeQuota.Read(paths.Claude, now, nativeFile);
+    Check(combined.FiveHours?.ObservedAt == now && combined.Week?.ObservedAt == fetched,
+          "Claude picks the most recent reading for each window");
+    File.WriteAllText(nativeFile, NativeState("different-account"));
+    Check(ClaudeQuota.Read(paths.Claude, now, nativeFile).Week is null, "Claude ignores another account's native cache");
+
+    var nullResetNative = JsonSerializer.Serialize(new
+    {
+        oauthAccount = new { accountUuid = "fixture-account" },
+        cachedUsageUtilization = new
+        {
+            accountUuid = "fixture-account",
+            fetchedAtMs = fetched.ToUnixTimeMilliseconds(),
+            utilization = new
+            {
+                five_hour = new { utilization = 0, utilization_precise = 0, resets_at = (string?)null },
+                seven_day = new { utilization = 17, utilization_precise = 16.2, resets_at = now.AddDays(1) }
+            }
+        }
+    });
+    File.WriteAllText(nativeFile, nullResetNative);
+    var idleNative = ClaudeQuota.Read(paths.Claude, now, nativeFile);
+    Check(idleNative.FiveHours is { Remaining: 1.0, ResetsAt: null } &&
+          idleNative.Week is not null && Math.Abs(idleNative.Week.Remaining - 0.838) < 0.0001,
+          "Claude native cache preserves idle 5h window with null reset and precise utilization");
+
+    using var liveAvailable = JsonDocument.Parse(JsonSerializer.Serialize(new
+    {
+        rate_limits_available = true,
+        rate_limits = new
+        {
+            five_hour = new { utilization = 0, utilization_precise = 0, resets_at = (string?)null },
+            seven_day = new { utilization = 17, utilization_precise = 16.2, resets_at = now.AddDays(2) }
+        }
+    }));
+    var liveReport = ClaudeQuota.ParseLive(liveAvailable.RootElement, now);
+    Check(liveReport.State == QuotaState.Available &&
+          liveReport.FiveHours is { Remaining: 1.0, ResetsAt: null, ObservedAt: null } &&
+          liveReport.Week is { ObservedAt: null } liveWeek &&
+          Math.Abs(liveWeek.Remaining - 0.838) < 0.0001,
+          "Claude live payload uses precise utilization and marks readings as live");
+
+    using var liveUnavailable = JsonDocument.Parse("""{"rate_limits_available":false}""");
+    Check(ClaudeQuota.ParseLive(liveUnavailable.RootElement, now).State == QuotaState.Unavailable,
+          "Claude live payload reports unavailable when rate limits are unavailable");
     Console.WriteLine("Windows core fixtures passed for all seven providers, quota decoding, and preferences.");
 }
 finally

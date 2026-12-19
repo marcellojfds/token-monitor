@@ -11,7 +11,34 @@ public static class QuotaClient
     public static async Task<QuotaReport> ReadAsync(Provider provider, CancellationToken cancellationToken = default)
     {
         QuotaReport State(QuotaState state) => new(null, null, DateTimeOffset.Now, state);
-        if (provider == Provider.Claude) return ClaudeQuota.Read(ProviderPaths.ClaudeHome, DateTimeOffset.Now);
+        if (provider == Provider.Claude)
+        {
+            QuotaReport Cached() => ClaudeQuota.Read(ProviderPaths.ClaudeHome, DateTimeOffset.Now, ProviderPaths.ClaudeStateFile);
+            var claudeExe = FindExecutable(Provider.Claude);
+            if (claudeExe is null)
+            {
+                var saved = Cached();
+                return saved.State == QuotaState.Available ? saved : State(QuotaState.MissingCli);
+            }
+            QuotaReport live;
+            using var claudeDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            claudeDeadline.CancelAfter(TimeSpan.FromSeconds(18));
+            try
+            {
+                live = await ReadClaudeAsync(claudeExe, claudeDeadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                live = State(QuotaState.TimedOut);
+            }
+            catch (Exception e) when (e is IOException or Win32Exception or JsonException or UnauthorizedAccessException)
+            {
+                live = State(QuotaState.Unavailable);
+            }
+            if (live.State == QuotaState.Available) return live;
+            var fallback = Cached();
+            return fallback.State == QuotaState.Available ? fallback : live;
+        }
         if (!provider.HasQuota()) return State(QuotaState.Unavailable);
         var executable = FindExecutable(provider);
         if (executable is null) return State(QuotaState.MissingCli);
@@ -129,6 +156,61 @@ public static class QuotaClient
         }
     }
 
+    private static async Task<QuotaReport> ReadClaudeAsync(string executable, CancellationToken token)
+    {
+        using var process = Start(executable,
+            ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+             "--verbose", "--no-session-persistence", "--safe-mode"],
+            withInput: true);
+        using var lifetime = token.Register(() => Stop(process));
+        var stderr = process.StandardError.ReadToEndAsync(token);
+        try
+        {
+            async Task Send(object message)
+            {
+                await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message).AsMemory(), token).ConfigureAwait(false);
+                await process.StandardInput.FlushAsync(token).ConfigureAwait(false);
+            }
+
+            async Task<JsonElement> ControlReply(string requestId)
+            {
+                while (await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false) is { } line)
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (doc.RootElement.Text("type") != "control_response") continue;
+                    var envelope = doc.RootElement.Get("response");
+                    if (envelope.Text("request_id") != requestId) continue;
+                    if (envelope.Text("subtype") != "success") throw new IOException("Claude control request failed.");
+                    var reply = envelope.Get("response");
+                    if (reply.ValueKind != JsonValueKind.Object) throw new IOException("Missing Claude control response.");
+                    return reply.Clone();
+                }
+                throw new IOException("Claude CLI closed its output.");
+            }
+
+            await Send(new { type = "control_request", request_id = "1", request = new { subtype = "initialize" } })
+                .ConfigureAwait(false);
+            var init = await ControlReply("1").ConfigureAwait(false);
+            var supportsUsage = init.Get("capabilities").Items()
+                .Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == "get_usage_detached_v1");
+            if (!supportsUsage) return new(null, null, DateTimeOffset.Now, QuotaState.UnsupportedCli);
+
+            await Send(new { type = "control_request", request_id = "2", request = new { subtype = "get_usage", skip_behaviors = true } })
+                .ConfigureAwait(false);
+            var usage = await ControlReply("2").ConfigureAwait(false);
+            return ClaudeQuota.ParseLive(usage, DateTimeOffset.Now);
+        }
+        finally
+        {
+            try { process.StandardInput.Close(); }
+            catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException) { }
+            Stop(process);
+            try { await stderr.ConfigureAwait(false); }
+            catch (Exception e) when (e is IOException or OperationCanceledException) { }
+            token.ThrowIfCancellationRequested();
+        }
+    }
+
     private static async Task<string> RunAsync(string executable, string[] arguments, CancellationToken token)
     {
         using var process = Start(executable, arguments, withInput: false);
@@ -168,9 +250,21 @@ public static class QuotaClient
 
     private static string? FindExecutable(Provider provider)
     {
-        var codex = provider == Provider.Codex;
-        var command = codex ? "codex.exe" : "agy.exe";
-        var configured = Environment.GetEnvironmentVariable(codex ? "CODEX_EXE" : "AGY_EXE");
+        var command = provider switch
+        {
+            Provider.Codex => "codex.exe",
+            Provider.Antigravity => "agy.exe",
+            Provider.Claude => "claude.exe",
+            _ => throw new ArgumentOutOfRangeException(nameof(provider))
+        };
+        var envKey = provider switch
+        {
+            Provider.Codex => "CODEX_EXE",
+            Provider.Antigravity => "AGY_EXE",
+            Provider.Claude => "CLAUDE_EXE",
+            _ => throw new ArgumentOutOfRangeException(nameof(provider))
+        };
+        var configured = Environment.GetEnvironmentVariable(envKey);
         if (!string.IsNullOrEmpty(configured))
             return Path.IsPathFullyQualified(configured) && File.Exists(configured) ? configured : null;
 
@@ -180,10 +274,15 @@ public static class QuotaClient
         var directories = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
             .Select(dir => dir.Trim().Trim('"')).Where(Path.IsPathFullyQualified).ToList();
         directories.Insert(0, Path.Combine(home, ".local", "bin"));
-        if (!codex) directories.Insert(0, Path.Combine(local, "agy", "bin"));
+        if (provider == Provider.Antigravity) directories.Insert(0, Path.Combine(local, "agy", "bin"));
+        if (provider == Provider.Claude)
+        {
+            directories.Insert(0, Path.Combine(local, "Programs", "claude-code"));
+            directories.Insert(0, Path.Combine(home, ".claude", "local"));
+        }
         var candidates = directories.Select(dir => Path.Combine(dir, command)).ToList();
 
-        if (codex)
+        if (provider == Provider.Codex)
         {
             var arch = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";
             var target = arch == "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";

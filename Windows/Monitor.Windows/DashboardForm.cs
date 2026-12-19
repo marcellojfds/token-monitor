@@ -298,11 +298,12 @@ internal sealed class DashboardForm : Form
         columns.Controls.Add(QuotaColumn("5 hours", report?.FiveHours, tint), 0, 0);
         columns.Controls.Add(QuotaColumn("Week", report?.Week, tint), 1, 0);
         Row(card, columns);
+        var isCached = report is { FiveHours.ObservedAt: not null } or { Week.ObservedAt: not null };
         var label = report?.State == QuotaState.Available
-            ? F(provider == Provider.Claude ? "Received from Claude Code at {0}" : "Checked {0}",
-                report.CheckedAt.ToLocalTime().ToString("t"))
-            : provider == Provider.Claude ? Tr("Connect quotas in Settings, then send a message in Claude Code.")
-            : report is null && busy ? Tr("Checking…") : QuotaStatus(report?.State ?? QuotaState.Unavailable);
+            ? F(provider == Provider.Claude && isCached ? "Last Claude Code reading: {0}" : "Checked {0}",
+                report.CheckedAt.ToLocalTime().ToString(
+                    provider == Provider.Claude && isCached && report.CheckedAt.LocalDateTime.Date != DateTime.Today ? "g" : "t"))
+            : report is null && busy ? Tr("Checking…") : QuotaStatus(provider, report?.State ?? QuotaState.Unavailable);
         Row(card, Label(label, 7.8f, false, Muted));
     }
 
@@ -310,14 +311,18 @@ internal sealed class DashboardForm : Form
     {
         var column = Stack(padding: new Padding(0, 2, 11, 3));
         Row(column, Label(Tr(title), 8, true, Muted));
+        var historical = window?.IsHistorical(DateTimeOffset.Now) == true;
+        var accent = historical ? Muted : tint;
         var amount = window is null ? "—" : (window.Remaining * 100).ToString("0.#") + "%";
-        Row(column, Label(amount, 17, true, window is null ? Muted : tint));
-        Row(column, new QuotaMeter(window?.Remaining ?? 0, tint) { Height = 4, Margin = new Padding(0, 2, 0, 4) });
+        Row(column, Label(amount, 17, true, window is null ? Muted : accent));
+        Row(column, new QuotaMeter(window?.Remaining ?? 0, accent) { Height = 4, Margin = new Padding(0, 2, 0, 4) });
         var reset = window?.ResetsAt?.ToLocalTime();
-        var resetText = reset is null ? "—" : reset.Value.Date == DateTime.Now.Date
+        var resetText = reset is null ? "—" : historical && reset <= DateTimeOffset.Now
+            ? Tr("Waiting for a new reading") : reset.Value.Date == DateTime.Now.Date
             ? F("Resets today at {0}", reset.Value.ToString("t"))
             : F("Resets {0}", reset.Value.ToString("g"));
         Row(column, Label(resetText, 7.4f, false, Muted));
+        if (historical) Row(column, Label(Tr("Previous reading"), 7.4f, true, Muted));
         return column;
     }
 

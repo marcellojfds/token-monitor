@@ -9,23 +9,97 @@ public static class ClaudeQuota
 {
     private const string CacheFile = "token-monitor-quota.json";
 
-    public static QuotaReport Read(string home, DateTimeOffset now)
+    public static QuotaReport Read(string home, DateTimeOffset now, string? stateFile = null)
     {
-        var file = Path.Combine(home, CacheFile);
+        var status = ReadStatus(Path.Combine(home, CacheFile), now);
+        var native = stateFile is null ? default : ReadNative(stateFile, now);
+        var fiveHours = Latest(native.FiveHours, status.FiveHours);
+        var week = Latest(native.Week, status.Week);
+        var observed = fiveHours?.ObservedAt;
+        if (observed is null || week?.ObservedAt > observed) observed = week?.ObservedAt;
+        return new(fiveHours, week, observed ?? now, observed is null ? QuotaState.Unavailable : QuotaState.Available);
+    }
+
+    private static QuotaWindow? Latest(QuotaWindow? saved, QuotaWindow? captured) =>
+        saved is null || captured?.ObservedAt > saved.ObservedAt ? captured : saved;
+
+    private static (QuotaWindow? FiveHours, QuotaWindow? Week) ReadStatus(string path, DateTimeOffset now)
+    {
         try
         {
-            using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var observed = new DateTimeOffset(File.GetLastWriteTimeUtc(stream.SafeFileHandle));
+            if (observed > now.AddSeconds(5) || stream.Length > 1024 * 1024) return default;
             using var data = JsonDocument.Parse(stream);
-            var observed = new DateTimeOffset(File.GetLastWriteTimeUtc(file));
             var limits = data.RootElement.Get("rate_limits");
-            var fiveHours = Window(limits.Get("five_hour"), now);
-            var week = Window(limits.Get("seven_day"), now);
-            return new(fiveHours, week, observed, fiveHours is null && week is null ? QuotaState.Unavailable : QuotaState.Available);
+            if (observed > now) observed = now;
+            return (StatusWindow(limits.Get("five_hour"), observed), StatusWindow(limits.Get("seven_day"), observed));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-        {
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return default; }
+    }
+
+    private static double? UsedPercentage(JsonElement window)
+    {
+        var precise = window.Number("utilization_precise");
+        if (precise is >= 0 and <= 100) return precise;
+        var rounded = window.Number("utilization");
+        return rounded is >= 0 and <= 100 ? rounded : null;
+    }
+
+    public static QuotaReport ParseLive(JsonElement payload, DateTimeOffset now)
+    {
+        if (payload.Get("rate_limits_available").ValueKind != JsonValueKind.True)
             return new(null, null, now, QuotaState.Unavailable);
+        var limits = payload.Get("rate_limits");
+        if (limits.ValueKind != JsonValueKind.Object)
+            return new(null, null, now, QuotaState.Unavailable);
+
+        QuotaWindow? ReadWindow(string key)
+        {
+            var window = limits.Get(key);
+            if (window.ValueKind != JsonValueKind.Object) return null;
+            var reset = window.Text("resets_at") is { Length: > 0 } ? window.Date("resets_at") : null;
+            return Window(UsedPercentage(window), reset, observed: null);
         }
+
+        var fiveHours = ReadWindow("five_hour");
+        var week = ReadWindow("seven_day");
+        return new(fiveHours, week, now, fiveHours is null && week is null ? QuotaState.Unavailable : QuotaState.Available);
+    }
+
+    private static (QuotaWindow? FiveHours, QuotaWindow? Week) ReadNative(string path, DateTimeOffset now)
+    {
+        try
+        {
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > 16 * 1024 * 1024) return default;
+            using var data = JsonDocument.Parse(stream);
+            var cache = data.RootElement.Get("cachedUsageUtilization");
+            if (cache.Text("accountUuid") is { } account && data.RootElement.Get("oauthAccount").Text("accountUuid") != account)
+                return default;
+            if (cache.Number("fetchedAtMs") is not (> 0 and <= 253402300799999 and var timestamp)) return default;
+            var observed = DateTimeOffset.FromUnixTimeMilliseconds((long)timestamp);
+            if (observed > now.AddSeconds(5)) return default;
+            if (observed > now) observed = now;
+            var limits = cache.Get("utilization");
+
+            QuotaWindow? ReadWindow(string key)
+            {
+                var window = limits.Get(key);
+                if (window.ValueKind != JsonValueKind.Object) return null;
+                DateTimeOffset? reset = null;
+                if (window.Text("resets_at") is { Length: > 0 })
+                {
+                    reset = window.Date("resets_at");
+                    if (reset is not { } parsed || parsed <= observed) return null;
+                    reset = parsed;
+                }
+                return Window(UsedPercentage(window), reset, observed);
+            }
+
+            return (ReadWindow("five_hour"), ReadWindow("seven_day"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return default; }
     }
 
     public static string? Capture(string json, string home, DateTimeOffset now)
@@ -37,7 +111,7 @@ public static class ClaudeQuota
         foreach (var (key, label) in new[] { ("five_hour", "5h"), ("seven_day", "7d") })
         {
             var incoming = limits.Get(key);
-            if (Window(incoming, now) is not { } window) continue;
+            if (StatusWindow(incoming, now) is not { } window || window.ResetsAt is not { } reset || reset <= now) continue;
             snapshot[key] = new { used_percentage = incoming.Number("used_percentage"), resets_at = incoming.Number("resets_at") };
             labels.Add(label + " " + window.Remaining.ToString("0.#%", CultureInfo.CurrentCulture));
         }
@@ -96,11 +170,15 @@ public static class ClaudeQuota
         return true;
     }
 
-    private static QuotaWindow? Window(JsonElement payload, DateTimeOffset now)
+    private static QuotaWindow? StatusWindow(JsonElement payload, DateTimeOffset observed) =>
+        JsonFields.Unix(payload.Number("resets_at")) is { } reset && reset > DateTimeOffset.UnixEpoch
+            ? Window(payload.Number("used_percentage"), reset, observed) : null;
+
+    private static QuotaWindow? Window(double? percent, DateTimeOffset? reset, DateTimeOffset? observed)
     {
-        if (payload.Number("used_percentage") is not (>= 0 and <= 100 and var used) ||
-            JsonFields.Unix(payload.Number("resets_at")) is not { } reset || reset <= now) return null;
-        return new(1 - used / 100, reset);
+        if (percent is not (>= 0 and <= 100 and var used)) return null;
+        if (reset is { } value && value <= DateTimeOffset.UnixEpoch) return null;
+        return new(1 - used / 100, reset, observed);
     }
 
     private static void WriteAtomically(string file, string content)

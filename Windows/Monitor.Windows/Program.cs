@@ -171,8 +171,10 @@ internal static partial class Program
             throw new InvalidOperationException("The Claude status command did not write quota output. " + stderr.GetAwaiter().GetResult());
 
         var usage = ClaudeQuota.Read(home, now);
-        var expired = ClaudeQuota.Read(home, now.AddHours(2));
-        if (usage.State != QuotaState.Available || expired.FiveHours is not null || expired.Week is null ||
+        var later = now.AddHours(2);
+        var expired = ClaudeQuota.Read(home, later);
+        if (usage.State != QuotaState.Available || expired.FiveHours?.IsHistorical(later) != true ||
+            expired.FiveHours.ResetsAt >= later || expired.Week?.ResetsAt <= later ||
             File.ReadAllText(Path.Combine(home, "token-monitor-quota.json")).Contains("private-session", StringComparison.Ordinal))
             throw new InvalidOperationException("The quota cache must preserve valid windows only and exclude session data.");
 
@@ -395,7 +397,7 @@ internal sealed class TrayContext : ApplicationContext
         var now = DateTimeOffset.Now;
         return Task.WhenAll(preferences.Enabled.Where(provider => provider.HasQuota() &&
             !quotasInFlight.Contains(provider) &&
-            (force || !quotaAttempts.TryGetValue(provider, out var last) || now - last >= (provider == Provider.Claude ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(2))))
+            (force || !quotaAttempts.TryGetValue(provider, out var last) || now - last >= TimeSpan.FromMinutes(2))))
             .ToArray().Select(ReadQuotaAsync));
 
         async Task ReadQuotaAsync(Provider provider)
@@ -409,7 +411,8 @@ internal sealed class TrayContext : ApplicationContext
                 quotas[provider] = report;
                 if (!history.TryGetValue(provider, out var points)) history[provider] = points = [];
                 points.RemoveAll(point => point.ObservedAt < now.AddHours(-Usage.Hours));
-                points.AddRange(report.Points().Where(point => !points.Contains(point)).ToArray());
+                points.AddRange(report.Points().Where(point => point.ObservedAt >= now.AddHours(-Usage.Hours) &&
+                    !points.Contains(point)).ToArray());
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (ArgumentException)

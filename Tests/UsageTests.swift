@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 
@@ -148,19 +149,167 @@ struct UsageTests {
         try expect(inserted.contains("--claude-statusline"), "The installed status command must invoke the capture")
         let captured = try ClaudeQuota.capture(payload, to: home, now: now)
         try expect(captured?.contains("5h") == true, "Claude's status line should report the available quota")
-        let report = try ClaudeQuota.read(from: home, now: now)
+        let statusFile = home.appendingPathComponent("token-monitor-quota.json")
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: statusFile.path)
+        let report = try ClaudeQuota.read(from: home, stateFile: nil, now: now)
         try expect(abs((report.fiveHours?.remaining ?? 0) - 0.68) < 0.0001 &&
                    abs((report.weekly?.remaining ?? 0) - 0.32) < 0.0001, "Local quotas must display percent remaining")
-        let expired = try ClaudeQuota.read(from: home, now: now.addingTimeInterval(3601))
-        try expect(expired.fiveHours == nil && expired.weekly != nil, "The windows must expire independently")
+        let later = now.addingTimeInterval(3601)
+        let previous = try ClaudeQuota.read(from: home, stateFile: nil, now: later)
+        try expect(previous.fiveHours?.resetsAt.map { $0 < later } == true &&
+                   previous.fiveHours?.isHistorical(at: later) == true &&
+                   previous.weekly?.resetsAt.map { $0 > later } == true,
+                   "A renewed window must keep its last reading as historical")
         let withoutQuotas = try ClaudeQuota.capture(Data(#"{"session_id":"first-render"}"#.utf8), to: home, now: now)
         let saved = try String(contentsOf: home.appendingPathComponent("token-monitor-quota.json"), encoding: .utf8)
         try expect(withoutQuotas == nil && !saved.contains("session_id"), "Only quota fields are stored, and empty updates preserve valid data")
+        let native = home.appendingPathComponent(".claude.json")
+        let fetched = now.addingTimeInterval(120)
+        let weeklyReset = fetched.addingTimeInterval(86400).ISO8601Format()
+        let nativeCache = """
+            {"oauthAccount":{"accountUuid":"test-account"},
+             "cachedUsageUtilization":{"accountUuid":"test-account","fetchedAtMs":\(Int64(fetched.timeIntervalSince1970 * 1000)),
+             "utilization":{"five_hour":null,"seven_day":{"utilization":4,"resets_at":"\(weeklyReset)"}}}}
+            """
+        try nativeCache.write(to: native, atomically: true, encoding: .utf8)
+        let combined = try ClaudeQuota.read(from: home, stateFile: native, now: fetched)
+        try expect(combined.fiveHours?.observedAt == now && combined.weekly?.observedAt == fetched &&
+                   combined.weekly?.remaining == 0.96, "The newest observation is selected independently per window")
+        try FileManager.default.removeItem(at: statusFile)
+        let offline = try ClaudeQuota.read(from: home, stateFile: native, now: later)
+        try expect(offline.fiveHours == nil && offline.weekly?.remaining == 0.96 && offline.updated == fetched,
+                   "The native file works without an active session or status line")
+        let mismatched = nativeCache.replacingOccurrences(of: #""oauthAccount":{"accountUuid":"test-account"}"#,
+                                                          with: #""oauthAccount":{"accountUuid":"another-account"}"#)
+        try mismatched.write(to: native, atomically: true, encoding: .utf8)
+        let wrongAccount = try? ClaudeQuota.read(from: home, stateFile: native, now: later)
+        try expect(wrongAccount == nil, "A cache from a previous account must be ignored")
         let custom = Data(#"{"statusLine":{"type":"command","command":"custom-status"},"theme":"dark"}"#.utf8)
         try custom.write(to: settings)
         let replaced = try ClaudeQuota.connect(executable: "/Test/MonitorDeTokens", in: home)
         let preserved = try Data(contentsOf: settings)
         try expect(!replaced && preserved == custom, "An existing status line must be preserved")
+
+        let nullResetCache = """
+            {"oauthAccount":{"accountUuid":"test-account"},
+             "cachedUsageUtilization":{"accountUuid":"test-account","fetchedAtMs":\(Int64(fetched.timeIntervalSince1970 * 1000)),
+             "utilization":{"five_hour":{"utilization":0,"utilization_precise":0,"resets_at":null},
+             "seven_day":{"utilization":17,"utilization_precise":16.2,"resets_at":"\(weeklyReset)"}}}}
+            """
+        try nullResetCache.write(to: native, atomically: true, encoding: .utf8)
+        let idleNative = try ClaudeQuota.read(from: home, stateFile: native, now: later)
+        try expect(idleNative.fiveHours?.remaining == 1.0 && idleNative.fiveHours?.resetsAt == nil &&
+                   abs((idleNative.weekly?.remaining ?? 0) - 0.838) < 0.0001,
+                   "Native cache must preserve idle 5h window with null reset and precise utilization")
+
+        let livePayload = Data("""
+            {
+              "rate_limits_available": true,
+              "rate_limits": {
+                "five_hour": {"utilization": 0, "utilization_precise": 0, "resets_at": null},
+                "seven_day": {"utilization": 17, "utilization_precise": 16.2, "resets_at": "\(weeklyReset)"}
+              }
+            }
+            """.utf8)
+        let liveDecoded = try ClaudeQuota.decodeLive(livePayload, now: later)
+        try expect(liveDecoded.fiveHours?.remaining == 1.0 && liveDecoded.fiveHours?.resetsAt == nil &&
+                   liveDecoded.fiveHours?.observedAt == nil && liveDecoded.weekly?.observedAt == nil &&
+                   abs((liveDecoded.weekly?.remaining ?? 0) - 0.838) < 0.0001,
+                   "Live Claude payload must use precise utilization and omit observedAt")
+
+        do {
+            _ = try ClaudeQuota.decodeLive(Data(#"{"rate_limits_available":false}"#.utf8), now: later)
+            throw TestFailure(description: "rate_limits_available: false must throw QuotaError.unavailable")
+        } catch let error as QuotaError {
+            try expect(error == .unavailable, "Expected QuotaError.unavailable for unavailable rate limits")
+        }
+
+        try checkClaudeLiveFetch(root: home.deletingLastPathComponent(), weeklyReset: weeklyReset)
+    }
+
+    private static func checkClaudeLiveFetch(root: URL, weeklyReset: String) throws {
+        let env = ProcessInfo.processInfo.environment
+        let prevExe = env["CLAUDE_EXE"]
+        let prevConfig = env["CLAUDE_CONFIG_DIR"]
+        defer {
+            if let prevExe { setenv("CLAUDE_EXE", prevExe, 1) } else { unsetenv("CLAUDE_EXE") }
+            if let prevConfig { setenv("CLAUDE_CONFIG_DIR", prevConfig, 1) } else { unsetenv("CLAUDE_CONFIG_DIR") }
+        }
+
+        let isolatedConfig = root.appendingPathComponent("claude-live-isolated")
+        try FileManager.default.createDirectory(at: isolatedConfig, withIntermediateDirectories: true)
+        setenv("CLAUDE_CONFIG_DIR", isolatedConfig.path, 1)
+
+        func writeMockCLI(name: String, script: String) throws -> URL {
+            let url = root.appendingPathComponent(name)
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            return url
+        }
+
+        let supported = try writeMockCLI(name: "mock-claude-supported.sh", script: """
+            #!/bin/sh
+            while IFS= read -r line; do
+                case "$line" in
+                    *'"initialize"'*)
+                        printf '%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"1","response":{"capabilities":["get_usage_detached_v1"]}}}'
+                        ;;
+                    *'"get_usage"'*)
+                        printf '%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"2","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":25,"utilization_precise":24.5,"resets_at":null},"seven_day":{"utilization":17,"utilization_precise":16.2,"resets_at":"\(weeklyReset)"}}}}}'
+                        ;;
+                esac
+            done
+            """)
+        setenv("CLAUDE_EXE", supported.path, 1)
+        let fetched = try QuotaClient.fetch(.claude)
+        try expect(fetched.fiveHours?.observedAt == nil && fetched.weekly?.observedAt == nil &&
+                   abs((fetched.fiveHours?.remaining ?? 0) - 0.755) < 0.0001 &&
+                   abs((fetched.weekly?.remaining ?? 0) - 0.838) < 0.0001,
+                   "QuotaClient.fetch(.claude) must return live quota with no cache files")
+
+        let unsupported = try writeMockCLI(name: "mock-claude-unsupported.sh", script: """
+            #!/bin/sh
+            while IFS= read -r line; do
+                case "$line" in
+                    *'"initialize"'*)
+                        printf '%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"1","response":{"capabilities":[]}}}'
+                        ;;
+                esac
+            done
+            """)
+        setenv("CLAUDE_EXE", unsupported.path, 1)
+        do {
+            _ = try QuotaClient.fetch(.claude)
+            throw TestFailure(description: "Unsupported CLI without cache must throw QuotaError.unsupportedCLI")
+        } catch let error as QuotaError {
+            try expect(error == .unsupportedCLI, "Expected QuotaError.unsupportedCLI without cache")
+        }
+
+        let missingPath = root.appendingPathComponent("does-not-exist-claude").path
+        setenv("CLAUDE_EXE", missingPath, 1)
+        do {
+            _ = try QuotaClient.fetch(.claude)
+            throw TestFailure(description: "Missing CLI without cache must throw QuotaError.missingCLI")
+        } catch let error as QuotaError {
+            try expect(error == .missingCLI, "Expected QuotaError.missingCLI without cache")
+        }
+
+        // Write a valid status cache and verify both unsupported and missing CLIs fall back to it.
+        let futureReset = Date().addingTimeInterval(3600).timeIntervalSince1970
+        let statusData = Data(#"{"rate_limits":{"seven_day":{"used_percentage":40,"resets_at":\#(futureReset)}}}"#.utf8)
+        _ = try ClaudeQuota.capture(statusData, to: isolatedConfig, now: Date())
+
+        setenv("CLAUDE_EXE", unsupported.path, 1)
+        let fallbackUnsupported = try QuotaClient.fetch(.claude)
+        try expect(fallbackUnsupported.weekly?.observedAt != nil &&
+                   abs((fallbackUnsupported.weekly?.remaining ?? 0) - 0.6) < 0.0001,
+                   "Unsupported CLI must fall back to local cache when available")
+
+        setenv("CLAUDE_EXE", missingPath, 1)
+        let fallbackMissing = try QuotaClient.fetch(.claude)
+        try expect(fallbackMissing.weekly?.observedAt != nil &&
+                   abs((fallbackMissing.weekly?.remaining ?? 0) - 0.6) < 0.0001,
+                   "Missing CLI must fall back to local cache when available")
     }
 
     private static func database(at url: URL, sql: String, check: () throws -> Void) throws {

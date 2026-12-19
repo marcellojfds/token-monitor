@@ -29,18 +29,20 @@ After the build succeeds, run `TokenMonitor.exe` in that folder or use `& (Join-
 
 Open **Settings** from the tray menu and check the session readers you use. The monitor saves these selections and starts reading immediately. Providers such as Claude Code appear at the top of the main panel with today’s usage. Click a provider card for the last 12 hours or open **Local tokens** for the seven-day view. If Claude Code has no local records yet, start a session on this PC and send a prompt. Use **Save** to apply changes to manual providers.
 
-For live account quotas, sign in to the native Windows Codex and Antigravity CLIs first. Antigravity needs `agy` version 1.1.11 or later.
+For live account quotas, sign in to the native Windows Codex, Antigravity, and Claude Code CLIs first. Antigravity needs `agy` version 1.1.11 or later.
 
-The app searches your `PATH` and known native installation folders. If needed, set the user environment variable `CODEX_EXE` or `AGY_EXE` to the full path of the executable and restart Token Monitor. Native Windows logs are tracked under the Windows user profile by default. Sessions in a WSL distribution require pointing the reader at the corresponding local log folder using the documented overrides. Live quota checks use native Windows executables.
+The app searches your `PATH` and known native installation folders. If needed, set the user environment variable `CODEX_EXE`, `AGY_EXE`, or `CLAUDE_EXE` to the full path of the executable and restart Token Monitor. Native Windows logs are tracked under the Windows user profile by default. Sessions in a WSL distribution require pointing the reader at the corresponding local log folder using the documented overrides. Live quota checks use native Windows executables.
 
 Use **Launch at sign-in** in the tray menu to start the app with your Windows session.
 
 
 ## Claude Code account quotas
 
-Enable **Claude Code** in **Settings** and choose **Connect Claude Code quotas**. Start a new native Claude Code session and send a message. Open Token Monitor to see the remaining percentage and next reset for **5 hours** and **Week**, in both **Limits** and **Local tokens**.
+Enable **Claude Code** in **Settings**. Token Monitor queries live five-hour and weekly account quotas directly through the installed, signed-in `claude.exe` CLI using its zero-token headless control protocol, so readings stay current even with the terminal closed.
 
-These readings come from the [Claude Code status line](https://code.claude.com/docs/en/statusline) after a response on a supported Claude subscription. A window can be unavailable on some plans, before the first response, or after it expires. The monitor shows the time of the last reading and never estimates account quota from local token totals.
+If the installed CLI is older or unavailable, Token Monitor automatically falls back to account quota readings saved locally by Claude Code (`%USERPROFILE%\.claude.json`) or its [status line](https://code.claude.com/docs/en/statusline) cache. You can optionally choose **Connect Claude Code quotas** to enable status line updates as well.
+
+Both **Limits** and **Local tokens** show the five-hour and weekly windows when your plan provides them. Fallback readings over an hour old or past their reset are labeled as previous readings.
 
 The setup adds a status line to your Claude Code user settings when there is none. If you use a custom status line, feed the same stdin JSON to your status script and to the monitor's capture command. Preserve the output of your existing script. The monitor writes only the two validated quota windows to `%USERPROFILE%\.claude\token-monitor-quota.json` on Windows. Both the capture and the monitor respect the `CLAUDE_CONFIG_DIR` environment variable.
 

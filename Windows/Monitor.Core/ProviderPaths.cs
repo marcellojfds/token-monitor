@@ -32,6 +32,11 @@ public sealed record ProviderPaths(string Codex, string Gemini, string Claude, s
     public static string ClaudeHome => Location("CLAUDE_CONFIG_DIR",
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"));
 
+    public static string ClaudeStateFile =>
+        Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 }
+            ? Path.Combine(ClaudeHome, ".claude.json")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude.json");
+
     private static string Location(string variable, string fallback) =>
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } path ? Path.GetFullPath(path) : fallback;
 }

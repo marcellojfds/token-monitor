@@ -85,7 +85,7 @@ final class DashboardModel: ObservableObject {
         for provider in QuotaProvider.allCases where isEnabled(provider) {
             var status = quotas[provider] ?? QuotaStatus()
             let now = Date()
-            guard !status.checking, force || status.lastAttempt.map({ now.timeIntervalSince($0) >= (provider == .claude ? 10 : 120) }) != false
+            guard !status.checking, force || status.lastAttempt.map({ now.timeIntervalSince($0) >= 120 }) != false
                 else { continue }
             status.lastAttempt = now
             status.checking = true
@@ -109,14 +109,13 @@ final class DashboardModel: ObservableObject {
             status.history.removeAll { $0.observedAt < start }
             for interval in QuotaInterval.allCases {
                 if let window = interval == .fiveHours ? report.fiveHours : report.weekly {
-                    let reading = QuotaReading(interval: interval, observedAt: report.updated,
+                    let reading = QuotaReading(interval: interval, observedAt: window.observedAt ?? report.updated,
                                                used: 1 - window.remaining, resetsAt: window.resetsAt)
-                    if !status.history.contains(reading), report.updated >= start { status.history.append(reading) }
+                    if !status.history.contains(reading), reading.observedAt >= start { status.history.append(reading) }
                 }
             }
         case .failure(let error):
             status.error = error
-            if provider == .claude { status.report = nil }
         }
         quotas[provider] = status
     }
@@ -138,7 +137,7 @@ struct Dashboard: View {
 
     private var localOnlySources: [LocalSource] {
         let sources = LocalSource.allCases.filter {
-            model.preferences.enabled.contains($0) && !ProviderPreferences.defaultSources.contains($0)
+            model.preferences.enabled.contains($0) && QuotaProvider(rawValue: $0.rawValue) == nil
         }
         guard let recent = model.recentlyEnabled, sources.contains(recent) else { return sources }
         return [recent] + sources.filter { $0 != recent }
@@ -241,7 +240,11 @@ struct Dashboard: View {
             QuotaCard(name: LocalSource.antigravity.name, icon: LocalSource.antigravity.icon,
                       tint: geminiColor, provider: .antigravity, status: model.quotas[.antigravity])
         }
-        if !showsHomeUsage && model.preferences.enabled.isDisjoint(with: ProviderPreferences.defaultSources) {
+        if model.preferences.enabled.contains(.claude) {
+            QuotaCard(name: LocalSource.claude.name, icon: LocalSource.claude.icon,
+                      tint: claudeColor, provider: .claude, status: model.quotas[.claude])
+        }
+        if !showsHomeUsage && !model.preferences.enabled.contains(where: { QuotaProvider(rawValue: $0.rawValue) != nil }) {
             Text(l10n("Ative um provedor em Ajustes para ver o consumo."))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
@@ -382,7 +385,12 @@ private struct QuotaSummary: View {
 
     private var footer: String {
         if let report = status?.report {
-            if provider == .claude { return l10n("Leitura do Claude Code às %@", shortTime(report.updated)) }
+            let isCached = report.fiveHours?.observedAt != nil || report.weekly?.observedAt != nil
+            if provider == .claude && isCached {
+                let updated = Calendar.current.isDateInToday(report.updated) ? shortTime(report.updated)
+                    : report.updated.formatted(.dateTime.day().month().hour().minute().locale(regionLocale))
+                return l10n("Última leitura do Claude Code: %@", updated)
+            }
             return l10n(status?.error == nil ? "Consultado às %@" : "Falha na atualização · leitura às %@",
                         shortTime(report.updated))
         }
@@ -390,22 +398,27 @@ private struct QuotaSummary: View {
     }
 
     private func window(_ name: String, _ quota: QuotaWindow?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let historical = quota?.isHistorical(at: .now) == true
+        let accent = historical ? Color.secondary : tint
+        return VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             Text(quota.map { $0.remaining.formatted(.percent.precision(.fractionLength(0...1)).locale(regionLocale)) } ?? "—")
                 .font(.system(size: 22, weight: .semibold).monospacedDigit())
-                .foregroundStyle(quota == nil ? Color.secondary : tint)
+                .foregroundStyle(quota == nil ? Color.secondary : accent)
                 .lineLimit(1)
             GeometryReader { area in
-                Capsule().fill(tint.opacity(0.12))
+                Capsule().fill(accent.opacity(0.12))
                     .overlay(alignment: .leading) {
-                        Capsule().fill(tint).frame(width: area.size.width * (quota?.remaining ?? 0))
+                        Capsule().fill(accent).frame(width: area.size.width * (quota?.remaining ?? 0))
                     }
             }
             .frame(height: 4)
             .accessibilityHidden(true)
             Text(resetLabel(quota)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 .minimumScaleFactor(0.85)
+            if historical {
+                Text(l10n("Leitura anterior")).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -414,7 +427,9 @@ private struct QuotaSummary: View {
     private func resetLabel(_ quota: QuotaWindow?) -> String {
         guard let quota else { return l10n(status?.report == nil ? "Sem dados" : "Cota não informada") }
         guard let reset = quota.resetsAt else { return l10n("Sem horário informado") }
-        if reset <= .now { return l10n("Renovação a confirmar") }
+        if reset <= .now {
+            return l10n(quota.observedAt == nil ? "Renovação a confirmar" : "Aguardando nova leitura")
+        }
         if Calendar.current.isDateInToday(reset) { return l10n("Renova hoje às %@", shortTime(reset)) }
         let day = reset.formatted(.dateTime.day(.twoDigits).month(.twoDigits).locale(regionLocale))
         return l10n("Renova %@ às %@", day, shortTime(reset))

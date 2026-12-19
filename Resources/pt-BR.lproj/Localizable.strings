@@ -90,11 +90,14 @@
 "Tokens manuais por hora" = "Tokens manuais por hora";
 "Abra o Monitor de Tokens pelo Finder em uma sessão gráfica do macOS." = "Abra o Monitor de Tokens pelo Finder em uma sessão gráfica do macOS.";
 "Ative um provedor em Ajustes para ver o consumo." = "Ative um provedor em Ajustes para ver o consumo.";
-"Leitura do Claude Code às %@" = "Leitura do Claude Code às %@";
-"Conecte as cotas em Ajustes e envie uma mensagem no Claude Code." = "Conecte as cotas em Ajustes e envie uma mensagem no Claude Code.";
 "Conectar cotas do Claude Code" = "Conectar cotas do Claude Code";
 "Guia das cotas do Claude Code" = "Guia das cotas do Claude Code";
 "Abra uma nova sessão no Claude Code e envie uma mensagem." = "Abra uma nova sessão no Claude Code e envie uma mensagem.";
 "O Claude Code já tem uma barra de status. Consulte o guia para conectá-la." = "O Claude Code já tem uma barra de status. Consulte o guia para conectá-la.";
 "Não foi possível configurar as cotas do Claude Code." = "Não foi possível configurar as cotas do Claude Code.";
 "Cota restante" = "Cota restante";
+"Última leitura do Claude Code: %@" = "Última leitura do Claude Code: %@";
+"Abra /usage no Claude Code para obter a primeira leitura." = "Abra /usage no Claude Code para obter a primeira leitura.";
+"Atualize o Claude Code ou abra /usage para obter a leitura." = "Atualize o Claude Code ou abra /usage para obter a leitura.";
+"Aguardando nova leitura" = "Aguardando nova leitura";
+"Leitura anterior" = "Leitura anterior";

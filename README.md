@@ -13,7 +13,7 @@ Track AI coding usage from the macOS menu bar or the Windows taskbar's notificat
 | --- | --- | --- |
 | OpenAI Codex | Session token history | Five-hour and weekly windows when available |
 | Gemini in Antigravity (AGY) | Session token history | Five-hour and weekly windows when available |
-| Claude Code | Session token history, enabled in Settings | Five-hour and weekly windows through the [Claude Code status line](https://code.claude.com/docs/en/statusline) |
+| Claude Code | Session token history, enabled in Settings | Five-hour and weekly windows via the CLI (local readings as fallback) |
 | Kimi Code, Grok Build, OpenCode, Qwen Code | Session token history, enabled in Settings | — |
 | Any other provider | Manual usage entries in Settings | — |
 
@@ -21,7 +21,7 @@ Local usage covers today and the previous six calendar days. Expand a card for t
 
 ## Local data sources
 
-The reader extracts timestamps, usage counters, and identifiers used to avoid double counting. OpenCode's database is opened in read-only mode. Account quota checks run through the installed Codex and Antigravity CLIs. Claude Code sends the quota readings to the monitor through its status line. Its local quota cache contains only percentages and reset times.
+The reader extracts timestamps, usage counters, and identifiers used to avoid double counting. OpenCode's database is opened in read-only mode. Account quota checks run through the installed Codex, Antigravity, and Claude Code CLIs, keeping Claude Code’s saved plan usage and status line cache as automatic fallback when the CLI is unavailable or older. Live readings remain available with the terminal closed.
 
 | Provider | Default history under your user profile | Path override |
 | --- | --- | --- |
